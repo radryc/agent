@@ -4,11 +4,19 @@ import { useChatStore } from "../../stores/chatStore";
 import type { CrewStepEvent } from "../../types";
 
 const AGENT_ACCENT: Record<string, string> = {
+  rca_correlator: "text-emerald-300",
   telemetry_hound: "text-accent-cyan",
   topology_auditor: "text-accent-blue",
   software_steve: "text-accent-purple",
   outage_otto: "text-amber-300",
 };
+
+function phaseLabel(agentId: CrewStepEvent["agent_id"]): string {
+  if (agentId === "rca_correlator") return "1. Correlate";
+  if (agentId === "telemetry_hound" || agentId === "topology_auditor") return "2. Drill-down";
+  if (agentId === "outage_otto") return "3. Synthesize";
+  return "Patch";
+}
 
 function StatusIcon({ status }: { status: CrewStepEvent["status"] }) {
   if (status === "completed") return <CheckCircle2 size={12} className="text-emerald-400" />;
@@ -25,6 +33,7 @@ export default function CrewTimeline() {
   if (activeCrewSteps.length === 0) return null;
 
   const agents = Array.from(new Set(activeCrewSteps.map((step) => step.agent_id)));
+  const phases = Array.from(new Set(activeCrewSteps.map((s) => phaseLabel(s.agent_id))));
 
   return (
     <div className="shrink-0 border-b border-dark-600 bg-dark-800/60">
@@ -41,6 +50,9 @@ export default function CrewTimeline() {
           <span className="rounded-full bg-dark-600 px-2 py-0.5 font-mono text-[10px] text-gray-300">
             {agents.length} agent{agents.length === 1 ? "" : "s"}
           </span>
+          <span className="hidden truncate text-[10px] text-gray-500 sm:inline">
+            {phases.join(" → ")}
+          </span>
           <span className="ml-auto text-[10px] text-gray-500">{activeCrewSteps.length} steps</span>
         </button>
         <button
@@ -53,32 +65,42 @@ export default function CrewTimeline() {
       </div>
 
       {open && (
-        <div className="max-h-44 overflow-y-auto px-4 pb-3">
+        <div className="max-h-48 overflow-y-auto px-4 pb-3">
           <div className="space-y-1">
             {activeCrewSteps.map((step, index) => (
-              <div
+              <details
                 key={`${step.ts}-${index}`}
-                className="flex items-start gap-2 rounded border border-dark-600/70 bg-dark-900/50 px-2 py-1.5 font-mono text-[10px]"
+                className="rounded border border-dark-600/70 bg-dark-900/50 px-2 py-1 font-mono text-[10px]"
               >
-                <StatusIcon status={step.status} />
-                <span className={`shrink-0 font-semibold ${AGENT_ACCENT[step.agent_id] || "text-gray-300"}`}>
-                  [{step.agent_name}]
-                </span>
-                <span className="shrink-0 text-gray-500">{step.task_name}</span>
-                {step.tool && (
-                  <span className="shrink-0 text-accent-cyan">
-                    {step.tool}
-                    {step.tool_args && Object.keys(step.tool_args).length > 0
-                      ? `(${Object.keys(step.tool_args).join(", ")})`
-                      : "()"}
+                <summary className="flex cursor-pointer list-none items-center gap-2">
+                  <StatusIcon status={step.status} />
+                  <span className="rounded bg-dark-700 px-1 py-0.5 text-[9px] text-gray-400">
+                    {phaseLabel(step.agent_id)}
                   </span>
-                )}
+                  <span className={`shrink-0 font-semibold ${AGENT_ACCENT[step.agent_id] || "text-gray-300"}`}>
+                    [{step.agent_name}]
+                  </span>
+                  <span className="shrink-0 text-gray-500">{step.task_name}</span>
+                  {step.tool && (
+                    <span className="shrink-0 text-accent-cyan">
+                      {step.tool}
+                      {step.tool_args && Object.keys(step.tool_args).length > 0
+                        ? `(${Object.keys(step.tool_args).join(", ")})`
+                        : "()"}
+                    </span>
+                  )}
+                  {step.summary && (
+                    <span className="min-w-0 flex-1 truncate text-gray-500">
+                      {step.summary}
+                    </span>
+                  )}
+                </summary>
                 {step.summary && (
-                  <span className="min-w-0 flex-1 truncate text-gray-500" title={step.summary}>
+                  <p className="mt-1 whitespace-pre-wrap border-t border-dark-700 pt-1 text-[10px] text-gray-400">
                     {step.summary}
-                  </span>
+                  </p>
                 )}
-              </div>
+              </details>
             ))}
           </div>
         </div>

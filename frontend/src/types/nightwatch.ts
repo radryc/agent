@@ -1,3 +1,13 @@
+import type {
+  CausalStep,
+  ChangeCorrelation,
+  DeepLink,
+  GoldenSignalCoverage,
+  SLOImpact,
+  SignalContribution,
+  TimelineItem,
+} from "./index";
+
 export interface NightwatchOverview {
   available: boolean;
   mode: string;
@@ -34,6 +44,16 @@ export interface NightwatchIncident {
   recommended_action: string | null;
   recommendation_target: string | null;
   investigation_error: string | null;
+  rationale?: string;
+  falsification?: string;
+  causal_chain?: CausalStep[];
+  correlated_timeline?: TimelineItem[];
+  change_correlations?: ChangeCorrelation[];
+  slo_impacts?: SLOImpact[];
+  golden_signals?: GoldenSignalCoverage[];
+  evidence_ids?: string[];
+  deep_links?: DeepLink[];
+  related_incident_ids?: string[];
   alert_count?: number;
 }
 
@@ -76,6 +96,7 @@ export interface NightwatchEvidence {
   result_summary: string;
   result_hash: string;
   source: string;
+  metadata?: Record<string, unknown>;
   created_at: string;
 }
 
@@ -87,6 +108,8 @@ export interface NightwatchFinding {
   score: number;
   confidence: number;
   rationale: string;
+  relation?: string;
+  signals?: SignalContribution[];
   handoff_status: string;
   created_at: string;
 }

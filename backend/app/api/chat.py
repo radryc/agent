@@ -34,11 +34,21 @@ router = APIRouter()
 @router.post("/api/chat", dependencies=[Depends(require_api_auth)])
 async def chat(req: ChatRequest):
     session_id = await ensure_session(req.session_id)
-    result = await run_turn(req.message, session_id)
-    return {
+    captured_verdict: dict | None = None
+
+    async def _capture(event: dict) -> None:
+        nonlocal captured_verdict
+        if isinstance(event, dict) and event.get("type") == "verdict":
+            captured_verdict = event.get("verdict")
+
+    result = await run_turn(req.message, session_id, emit=_capture)
+    payload: dict = {
         "session_id": session_id,
         "message": {"role": "assistant", "content": result},
     }
+    if captured_verdict is not None:
+        payload["verdict"] = captured_verdict
+    return payload
 
 
 @router.websocket("/ws/chat")

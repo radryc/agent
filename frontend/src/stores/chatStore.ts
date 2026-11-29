@@ -1,5 +1,16 @@
 import { create } from "zustand";
-import type { Message, Session, WSIncoming, AgentType, PersonaType, PersonaId, Mode, CrewStepEvent, ApprovalRequestEvent } from "../types";
+import type {
+  Message,
+  Session,
+  WSIncoming,
+  AgentType,
+  PersonaType,
+  PersonaId,
+  Mode,
+  CrewStepEvent,
+  ApprovalRequestEvent,
+  Verdict,
+} from "../types";
 import { ChatWebSocket } from "../api/websocket";
 import { api } from "../api/client";
 
@@ -9,6 +20,8 @@ interface ChatState {
   messages: Message[];
   isStreaming: boolean;
   streamContent: string;
+  /** Structured verdict emitted during the current diagnostic turn. */
+  pendingVerdict: Verdict | null;
   /** Last stream failure, surfaced in the chat instead of silently dropping the turn. */
   streamError: string | null;
   ws: ChatWebSocket | null;
@@ -19,6 +32,7 @@ interface ChatState {
   /** Persona that answered the current/streamed turn (from the WS persona event). */
   streamPersona: PersonaId | null;
   streamEngine: string | null;
+  publicUrls: { doctor?: string; guardian?: string };
   mode: Mode;
   cwd: string;
   execOutput: string;
@@ -36,6 +50,7 @@ interface ChatState {
   deleteSession: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
   sendMessage: (text: string) => boolean;
+  sendFollowUp: (prompt: string, persona?: PersonaType) => boolean;
   startTerminal: () => boolean;
   sendTerminalInput: (data: string) => boolean;
   sendTerminalResize: (cols: number, rows: number) => void;
@@ -54,6 +69,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messages: [],
   isStreaming: false,
   streamContent: "",
+  pendingVerdict: null,
   streamError: null,
   ws: null,
   agentConnected: false,
@@ -61,6 +77,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   activePersona: "auto",
   streamPersona: null,
   streamEngine: null,
+  publicUrls: {},
   mode: "agent",
   cwd: "~",
   execOutput: "",
@@ -78,6 +95,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
           set({ activeSessionId: msg.session_id });
         }
         get().loadSessions();
+    api
+      .agentStatus()
+      .then((res) => {
+        if (res.public_urls) {
+          set({ publicUrls: res.public_urls });
+        }
+      })
+      .catch(() => {});
       }
 
       if (msg.type === "persona") {
@@ -121,12 +146,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }));
       }
 
+      if (msg.type === "verdict" && msg.verdict) {
+        set({ pendingVerdict: msg.verdict });
+      }
+
       if (msg.type === "token" && msg.data) {
         set((s) => ({ streamContent: s.streamContent + msg.data }));
       }
 
       if (msg.type === "done") {
         const content = get().streamContent;
+        const verdict = get().pendingVerdict;
         if (content) {
           const assistantMsg: Message = {
             id: crypto.randomUUID(),
@@ -134,16 +164,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
             role: "assistant",
             content,
             persona: get().streamPersona,
+            metadata: verdict ? { verdict } : undefined,
             created_at: new Date().toISOString(),
           };
           set((s) => ({
             messages: [...s.messages, assistantMsg],
             isStreaming: false,
             streamContent: "",
+            pendingVerdict: null,
             streamError: null,
           }));
         } else {
-          set({ isStreaming: false, streamContent: "", streamError: null });
+          set({ isStreaming: false, streamContent: "", pendingVerdict: null, streamError: null });
         }
       }
 
@@ -265,6 +297,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({ ws });
 
     get().loadSessions();
+    api
+      .agentStatus()
+      .then((res) => {
+        if (res.public_urls) {
+          set({ publicUrls: res.public_urls });
+        }
+      })
+      .catch(() => {});
   },
 
   cleanup: () => {
@@ -297,6 +337,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         role: m.role as "user" | "assistant",
         content: m.content,
         persona: (m.persona as PersonaId) ?? null,
+        metadata: (m.metadata as Message["metadata"]) ?? null,
         created_at: m.created_at,
       }));
       set({
@@ -304,6 +345,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         messages,
         isStreaming: false,
         streamContent: "",
+        pendingVerdict: null,
         streamError: null,
         streamPersona: null,
         streamEngine: null,
@@ -374,12 +416,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
       messages: [...s.messages, userMsg],
       isStreaming: true,
       streamContent: "",
+      pendingVerdict: null,
       streamError: null,
       streamPersona: null,
       activeCrewSteps: [],
     }));
 
     return true;
+  },
+
+  sendFollowUp: (prompt: string, persona?: PersonaType) => {
+    if (persona) {
+      set({ activePersona: persona });
+    }
+    return get().sendMessage(prompt);
   },
 
   startTerminal: () => {

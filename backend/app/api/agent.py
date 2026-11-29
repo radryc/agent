@@ -55,6 +55,10 @@ async def agent_status():
         "auto_switch_enabled": runtime_bool("auto_switch_enabled", default=True),
         "auto_push_enabled": runtime_bool("auto_push_enabled", default=False),
         "agent_flow_enabled": runtime_bool("agent_flow_enabled", default=True),
+        "public_urls": {
+            "doctor": str(get_runtime("doctor_public_url") or ""),
+            "guardian": str(get_runtime("guardian_public_url") or ""),
+        },
         # Legacy shape (kept for older clients)
         "agents": [
             {

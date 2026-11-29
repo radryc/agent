@@ -4,9 +4,10 @@ import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.agent import rca_engine
 from app.config import settings
 from app.nightwatch.actions import ALLOWED_RECOMMENDATIONS
 from app.nightwatch.doctor import DoctorClient
@@ -22,20 +23,18 @@ DEFAULT_METRIC_QUERIES = (
     'sum by (service, code) (rate(http_requests_total{guardian_partition="__PARTITION__"}[5m]))',
     # Metrics that exist under service labels rather than a partition label.
     # Use a character class for the literal dot: PromQL string literals reject
-    # regex escapes such as `\.` ("unknown escape sequence U+002E"). Writing
-    # `\\.` in Python produces `\.` in the query, which Doctor returns as 400.
+    # regex escapes such as `\.` ("unknown escape sequence U+002E").
     'up{service=~"__PARTITION__[.].*"}',
     'process_cpu_seconds_total{service=~"__PARTITION__[.].*"}',
     'process_resident_memory_bytes{service=~"__PARTITION__[.].*"}',
     'http_requests_total{service=~"__PARTITION__[.].*"}',
-    # Discover the application metrics the partition actually exports.
     'count by (__name__) ({guardian_partition="__PARTITION__"})',
-    # Guardian pusher health is reported by the registry, not by partition.
     'guardian_registry_pusher_heartbeat_age_seconds',
     'guardian_registry_pushers',
     'guardian_pusher_task_failures',
     'guardian_pusher_task_executions',
 )
+
 
 @dataclass
 class EvidenceDraft:
@@ -46,6 +45,8 @@ class EvidenceDraft:
     result_summary: str
     result_hash: str
     source: str
+    id: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -55,6 +56,8 @@ class Candidate:
     score: float
     confidence: float
     rationale: str
+    relation: str = ""
+    signals: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -84,6 +87,14 @@ class InvestigationResult:
     candidates: list[Candidate] = field(default_factory=list)
     improvements: list[ImprovementDraft] = field(default_factory=list)
     error: str = ""
+    falsification: str = ""
+    evidence_ids: list[str] = field(default_factory=list)
+    causal_chain: list[dict[str, Any]] = field(default_factory=list)
+    correlated_timeline: list[dict[str, Any]] = field(default_factory=list)
+    change_correlations: list[dict[str, Any]] = field(default_factory=list)
+    slo_impacts: list[dict[str, Any]] = field(default_factory=list)
+    golden_signals: list[dict[str, Any]] = field(default_factory=list)
+    deep_links: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _hash(value: Any) -> str:
@@ -118,61 +129,6 @@ def _prom_summary(payload: dict) -> str:
             lines.append(f"{label_text or 'series'}: {sample}")
     suffix = f" (+{len(result) - 5} more)" if len(result) > 5 else ""
     return f"{len(result)} series; " + "; ".join(lines) + suffix
-
-
-def _logs_summary(payload: dict) -> str:
-    if not isinstance(payload, dict):
-        return "no data"
-    records = payload.get("logs") or payload.get("entries") or payload.get("records") or payload.get("results")
-    if not isinstance(records, list):
-        return "no records"
-    messages: list[str] = []
-    for record in records[:3]:
-        if isinstance(record, dict):
-            text = record.get("message") or record.get("msg") or record.get("body") or record.get("line")
-            if text:
-                messages.append(str(text)[:280])
-    if not messages:
-        return f"{len(records)} records"
-    return f"{len(records)} records; " + " | ".join(messages)
-
-
-def _traces_summary(payload: dict) -> str:
-    if not isinstance(payload, dict):
-        return "no data"
-    traces = payload.get("traces") or payload.get("records") or payload.get("results")
-    if not isinstance(traces, list):
-        return "no traces"
-    services: set[str] = set()
-    for trace in traces[:10]:
-        if isinstance(trace, dict):
-            service = trace.get("service") or trace.get("service_name") or trace.get("rootService")
-            if service:
-                services.add(str(service))
-    suffix = f"; services={', '.join(sorted(services))}" if services else ""
-    return f"{len(traces)} traces{suffix}"
-
-
-def _topology_summary(payload: dict) -> str:
-    if not isinstance(payload, dict):
-        return "no topology"
-    nodes = payload.get("nodes") or []
-    edges = payload.get("edges") or []
-    return f"{len(nodes)} nodes, {len(edges)} edges"
-
-
-def _history_summary(payload: dict) -> str:
-    if not isinstance(payload, dict):
-        return "no history"
-    events = payload.get("events") or []
-    deployments = payload.get("deployments") or []
-    parts = []
-    for event in events[:5]:
-        if isinstance(event, dict):
-            parts.append(str(event.get("type") or event.get("title") or "event"))
-    return f"{len(events)} events, {len(deployments)} deployments" + (
-        f"; recent={', '.join(parts)}" if parts else ""
-    )
 
 
 def _metric_values(payload: dict) -> list[float]:
@@ -226,62 +182,63 @@ class Investigator:
         evidence_prefix: str = "ev",
     ) -> InvestigationResult:
         partition = str(incident.get("partition") or "")
-        now = datetime.utcnow()
-        # Cover the alert's lifetime, not just the last 30 minutes. Cap the
-        # lookback so an old incident cannot trigger an unbounded log scan.
-        since = now - timedelta(minutes=30)
-        for alert in alerts:
-            raw = alert.get("starts_at")
-            if not raw:
-                continue
-            try:
-                started = datetime.fromisoformat(str(raw).replace("Z", "+00:00")).replace(
-                    tzinfo=None
-                )
-            except ValueError:
-                continue
-            if started - timedelta(minutes=5) < since:
-                since = max(started - timedelta(minutes=5), now - timedelta(hours=6))
-        evidence: list[EvidenceDraft] = []
-        candidates: list[Candidate] = []
-        errors: list[str] = []
+        now = datetime.now(timezone.utc)
+        bundle = await rca_engine.run_investigation(
+            partition=partition,
+            alerts=alerts,
+            guardian=self.guardian,
+            doctor=self.doctor,
+            now=now,
+            evidence_prefix=evidence_prefix,
+            max_candidates=self.max_candidates,
+            max_parallel=settings.triage_max_parallel_queries,
+        )
 
-        topology = await self._collect_topology(partition, evidence, errors)
-        await self._collect_history(partition, evidence, errors)
-        metrics = await self._collect_metrics(partition, now, evidence, errors)
-        await self._collect_logs(partition, since, now, evidence, errors)
-        await self._collect_traces(partition, since, now, evidence, errors)
+        evidence: list[EvidenceDraft] = [
+            EvidenceDraft(
+                id=item.id or f"{evidence_prefix}-{idx}",
+                kind=item.kind,
+                query=item.query,
+                from_ts=bundle.onset,
+                to_ts=now,
+                result_summary=item.result_summary,
+                result_hash=item.raw_hash,
+                source=item.source,
+                metadata=item.metadata,
+            )
+            for idx, item in enumerate(bundle.evidence)
+        ]
+        candidates: list[Candidate] = [
+            Candidate(
+                partition=c.partition,
+                service=c.service,
+                score=c.score,
+                confidence=c.confidence,
+                rationale=c.rationale,
+                relation=c.relation,
+                signals=[s.model_dump() for s in c.signals],
+            )
+            for c in bundle.candidates
+        ]
 
-        fleet = await self._fleet_topology(evidence, errors)
-        candidates = self._rank_cross_partition_candidates(partition, alerts, fleet)
-        metric_candidates = await self._collect_fleet_anomalies(partition, now, evidence, errors)
-        candidates = self._merge_candidates(candidates, metric_candidates)
-        await self._collect_candidate_metrics(candidates, now, evidence, errors)
-        candidates = self._boost_down_candidates(candidates, metrics)
-
-        affected_service = self._affected_service(partition, alerts)
         assessment = await self._assess(
             incident=incident,
             alerts=alerts,
             evidence=evidence,
             candidates=candidates,
-            affected_service=affected_service,
+            affected_service=bundle.affected_service,
             evidence_prefix=evidence_prefix,
+            bundle=bundle,
         )
         result = self._merge_assessment(
             incident=incident,
             assessment=assessment,
             evidence=evidence,
             candidates=candidates,
-            affected_service=affected_service,
-            errors=errors,
+            affected_service=bundle.affected_service,
+            errors=bundle.errors,
+            bundle=bundle,
         )
-        # Absence of evidence is not evidence of absence. If any collect step
-        # failed we have not actually observed the signals the heuristics use to
-        # infer missing metrics/logs/traces, and the assessor may be reasoning
-        # from an incomplete pack. Emitting proposals then produces confident
-        # but wrong product changes, so keep a degraded investigation read-only
-        # and silent about improvements.
         if not any(Investigator._evidence_failed(item) for item in evidence):
             result.improvements = self._merge_improvements(
                 self._llm_improvements(assessment.get("improvements")),
@@ -289,179 +246,8 @@ class Investigator:
             )
         return result
 
-    # ------------------------------------------------------------------
-    # Evidence collection
-    # ------------------------------------------------------------------
-
-    async def _collect_topology(
-        self, partition: str, evidence: list[EvidenceDraft], errors: list[str]
-    ) -> dict:
-        try:
-            payload = await self.guardian.topology(partition)
-        except NightwatchUpstreamError as exc:
-            errors.append(f"guardian topology: {exc}")
-            try:
-                payload = await self.doctor.guardian_topology(partition)
-            except NightwatchUpstreamError as doctor_exc:
-                errors.append(f"doctor guardian topology: {doctor_exc}")
-                payload = {}
-        evidence.append(
-            EvidenceDraft(
-                kind="topology",
-                query=f"guardian topology partition={partition}",
-                from_ts=None,
-                to_ts=None,
-                result_summary=_topology_summary(payload),
-                result_hash=_hash(payload),
-                source="guardian",
-            )
-        )
-        return payload
-
-    async def _collect_history(
-        self, partition: str, evidence: list[EvidenceDraft], errors: list[str]
-    ) -> dict:
-        try:
-            payload = await self.guardian.history(partition, limit=20)
-        except NightwatchUpstreamError as exc:
-            errors.append(f"guardian history: {exc}")
-            try:
-                payload = await self.doctor.guardian_events(partition, limit=20)
-            except NightwatchUpstreamError as doctor_exc:
-                errors.append(f"doctor guardian events: {doctor_exc}")
-                payload = {}
-        evidence.append(
-            EvidenceDraft(
-                kind="guardian_event",
-                query=f"guardian history partition={partition} limit=20",
-                from_ts=None,
-                to_ts=None,
-                result_summary=_history_summary(payload),
-                result_hash=_hash(payload),
-                source="guardian",
-            )
-        )
-        return payload
-
-    async def _collect_metrics(
-        self,
-        partition: str,
-        at: datetime,
-        evidence: list[EvidenceDraft],
-        errors: list[str],
-    ) -> list[dict]:
-        output: list[dict] = []
-        for template in self.metric_queries:
-            query = template.replace("__PARTITION__", partition)
-            try:
-                payload = await self.doctor.metric(query, at=at)
-            except NightwatchUpstreamError as exc:
-                errors.append(f"metric query failed: {exc}")
-                evidence.append(
-                    EvidenceDraft(
-                        kind="metric",
-                        query=query,
-                        from_ts=at - timedelta(minutes=5),
-                        to_ts=at,
-                        result_summary=f"query failed: {exc}",
-                        result_hash=_hash({"error": str(exc)}),
-                        source="doctor",
-                    )
-                )
-                continue
-            output.append({"query": query, "payload": payload})
-            evidence.append(
-                EvidenceDraft(
-                    kind="metric",
-                    query=query,
-                    from_ts=at - timedelta(minutes=5),
-                    to_ts=at,
-                    result_summary=_prom_summary(payload),
-                    result_hash=_hash(payload),
-                    source="doctor",
-                )
-            )
-        return output
-
-    async def _collect_logs(
-        self,
-        partition: str,
-        start: datetime,
-        end: datetime,
-        evidence: list[EvidenceDraft],
-        errors: list[str],
-    ) -> None:
-        for query in ("", "error"):
-            query_text = f"logs partition={partition}" + (
-                f" q={query}" if query else " (all records)"
-            ) + " limit=20"
-            try:
-                payload = await self.doctor.logs(
-                    partition, query=query, start=start, end=end, limit=20
-                )
-                summary = _logs_summary(payload)
-            except NightwatchUpstreamError as exc:
-                errors.append(f"logs: {exc}")
-                summary = f"unavailable: {exc}"
-                payload = {"error": str(exc)}
-            evidence.append(
-                EvidenceDraft(
-                    kind="log",
-                    query=query_text,
-                    from_ts=start,
-                    to_ts=end,
-                    result_summary=summary,
-                    result_hash=_hash(payload),
-                    source="doctor",
-                )
-            )
-
-    async def _collect_traces(
-        self,
-        partition: str,
-        start: datetime,
-        end: datetime,
-        evidence: list[EvidenceDraft],
-        errors: list[str],
-    ) -> None:
-        try:
-            payload = await self.doctor.recent_traces(partition, start=start, end=end, limit=10)
-            summary = _traces_summary(payload)
-        except NightwatchUpstreamError as exc:
-            errors.append(f"traces: {exc}")
-            summary = f"unavailable: {exc}"
-            payload = {"error": str(exc)}
-        evidence.append(
-            EvidenceDraft(
-                kind="trace",
-                query=f"traces partition={partition} limit=10",
-                from_ts=start,
-                to_ts=end,
-                result_summary=summary,
-                result_hash=_hash(payload),
-                source="doctor",
-            )
-        )
-
-    async def _fleet_topology(self, evidence: list[EvidenceDraft], errors: list[str]) -> dict:
-        try:
-            payload = await self.doctor.guardian_topology(None)
-        except NightwatchUpstreamError as exc:
-            errors.append(f"fleet topology: {exc}")
-            return {}
-        evidence.append(
-            EvidenceDraft(
-                kind="topology",
-                query="doctor guardian topology (fleet)",
-                from_ts=None,
-                to_ts=None,
-                result_summary=_topology_summary(payload),
-                result_hash=_hash(payload),
-                source="doctor",
-            )
-        )
-        return payload
-
+    # Legacy helper kept for direct unit tests (fixed to use directed edges
+    # and never drop guardian_target_* candidates when seeds are empty).
     async def _collect_fleet_anomalies(
         self,
         partition: str,
@@ -469,12 +255,6 @@ class Investigator:
         evidence: list[EvidenceDraft],
         errors: list[str],
     ) -> list[Candidate]:
-        """Use fleet-wide metrics to find other partitions with down targets.
-
-        This is deliberately bounded: only ``up == 0`` and probe-down series
-        are considered, and the result is capped. It is evidence for a
-        cross-partition handoff, not proof of causality.
-        """
         queries = (
             f'up{{guardian_partition!="{partition}"}} == 0',
             f'guardian_probe_up{{guardian_partition!="{partition}"}} == 0',
@@ -528,24 +308,6 @@ class Investigator:
         return sorted(found.values(), key=lambda item: item.score, reverse=True)[: self.max_candidates]
 
     @staticmethod
-    def _merge_candidates(
-        primary: list[Candidate],
-        extra: list[Candidate],
-    ) -> list[Candidate]:
-        merged: dict[tuple[str, str], Candidate] = {
-            (item.partition, item.service): item for item in primary
-        }
-        for item in extra:
-            key = (item.partition, item.service)
-            if key not in merged or merged[key].score < item.score:
-                merged[key] = item
-        return sorted(merged.values(), key=lambda item: item.score, reverse=True)[:10]
-
-    # ------------------------------------------------------------------
-    # Candidate ranking
-    # ------------------------------------------------------------------
-
-    @staticmethod
     def _affected_service(partition: str, alerts: list[dict]) -> str:
         for alert in alerts:
             service = str(alert.get("service") or "").strip()
@@ -576,9 +338,6 @@ class Investigator:
         candidates: list[Candidate] = []
         seen_candidates: set[tuple[str, str]] = set()
 
-        # Alert labels are the cheapest and often strongest cross-partition
-        # signal: probes and flow metrics can identify the target component
-        # directly in guardian_target_* labels.
         for alert in alerts:
             target_partition = str(alert.get("target_partition") or "").strip()
             target_service = str(alert.get("target_service") or "").strip()
@@ -595,6 +354,7 @@ class Investigator:
                     score=0.85,
                     confidence=0.6,
                     rationale="alert carries guardian_target_* labels for another partition",
+                    relation="cross_partition_target",
                 )
             )
 
@@ -609,17 +369,16 @@ class Investigator:
             if not affected or affected == partition or affected.endswith(name) or name in affected:
                 seeds.add(str(node.get("id") or name))
         if not seeds:
-            return []
+            return candidates[: self.max_candidates]
 
-        adjacency: dict[str, set[str]] = {}
+        outgoing: dict[str, set[str]] = {}
         for edge in edges:
             if not isinstance(edge, dict):
                 continue
             src = str(edge.get("from") or "")
             dst = str(edge.get("to") or "")
             if src and dst:
-                adjacency.setdefault(src, set()).add(dst)
-                adjacency.setdefault(dst, set()).add(src)
+                outgoing.setdefault(src, set()).add(dst)
 
         by_id = {
             str(node.get("id") or node.get("name")): node
@@ -631,7 +390,7 @@ class Investigator:
         for depth in (1, 2):
             next_frontier: set[str] = set()
             for node_id in frontier:
-                for neighbor in adjacency.get(node_id, set()):
+                for neighbor in outgoing.get(node_id, set()):
                     if neighbor in seen:
                         continue
                     seen.add(neighbor)
@@ -647,7 +406,8 @@ class Investigator:
                     if key in seen_candidates:
                         continue
                     seen_candidates.add(key)
-                    health = str(node.get("health") or node.get("status") or "").lower()
+                    health_obj = node.get("health") if isinstance(node.get("health"), dict) else {}
+                    health = str(health_obj.get("level") or node.get("status") or "").lower()
                     score = 0.6 if depth == 1 else 0.4
                     if health in {"critical", "failing", "unhealthy", "down"}:
                         score += 0.2
@@ -657,64 +417,13 @@ class Investigator:
                             service=service,
                             score=min(1.0, score),
                             confidence=0.0,
-                            rationale=f"topology distance {depth} from {affected or partition}",
+                            rationale=f"downstream topology distance {depth} from {affected or partition}",
+                            relation="downstream_dependency",
                         )
                     )
             frontier = next_frontier
         candidates.sort(key=lambda item: item.score, reverse=True)
         return candidates[: self.max_candidates]
-
-    async def _collect_candidate_metrics(
-        self,
-        candidates: list[Candidate],
-        at: datetime,
-        evidence: list[EvidenceDraft],
-        errors: list[str],
-    ) -> None:
-        for candidate in candidates:
-            query = f'up{{guardian_partition="{candidate.partition}"}}'
-            try:
-                payload = await self.doctor.metric(query, at=at)
-            except NightwatchUpstreamError as exc:
-                errors.append(f"candidate metric failed: {exc}")
-                continue
-            values = _metric_values(payload)
-            if values and min(values) == 0:
-                candidate.score = min(1.0, candidate.score + 0.2)
-                candidate.rationale += "; candidate partition has down targets"
-            evidence.append(
-                EvidenceDraft(
-                    kind="metric",
-                    query=query,
-                    from_ts=at - timedelta(minutes=5),
-                    to_ts=at,
-                    result_summary=_prom_summary(payload),
-                    result_hash=_hash(payload),
-                    source="doctor",
-                )
-            )
-
-    @staticmethod
-    def _boost_down_candidates(candidates: list[Candidate], metrics: list[dict]) -> list[Candidate]:
-        if not candidates:
-            return candidates
-        probe_down = False
-        up_down = False
-        for item in metrics:
-            query = str(item.get("query") or "")
-            values = _metric_values(item.get("payload") or {})
-            if "guardian_probe_up" in query and values and min(values) == 0:
-                probe_down = True
-            if query.startswith("up{") and values and min(values) == 0:
-                up_down = True
-        if probe_down or up_down:
-            for candidate in candidates:
-                candidate.score = min(1.0, candidate.score + 0.1)
-        return candidates
-
-    # ------------------------------------------------------------------
-    # Assessment
-    # ------------------------------------------------------------------
 
     async def _assess(
         self,
@@ -725,6 +434,7 @@ class Investigator:
         candidates: list[Candidate],
         affected_service: str,
         evidence_prefix: str,
+        bundle: rca_engine.CorrelationBundle | None = None,
     ) -> dict:
         if self.assessor is None:
             return {}
@@ -746,12 +456,16 @@ class Investigator:
             ],
             "affected_service": affected_service,
             "topology_candidates": [candidate.__dict__ for candidate in candidates],
+            "causal_chain": [step.model_dump() for step in bundle.causal_chain] if bundle else [],
+            "change_correlations": [ch.model_dump() for ch in bundle.change_correlations] if bundle else [],
+            "slo_impacts": [s.model_dump() for s in bundle.slo_impacts] if bundle else [],
             "evidence": [
                 {
-                    "id": f"{evidence_prefix}-{index}",
+                    "id": item.id or f"{evidence_prefix}-{index}",
                     "kind": item.kind,
                     "query": item.query,
                     "summary": item.result_summary,
+                    "metadata": item.metadata,
                 }
                 for index, item in enumerate(evidence)
             ],
@@ -772,6 +486,7 @@ class Investigator:
         candidates: list[Candidate],
         affected_service: str,
         errors: list[str],
+        bundle: rca_engine.CorrelationBundle | None = None,
     ) -> InvestigationResult:
         partition = str(incident.get("partition") or "")
         top = candidates[0] if candidates else None
@@ -780,15 +495,23 @@ class Investigator:
             candidate = {}
         root_partition = str(candidate.get("partition") or (top.partition if top else partition))
         root_service = str(candidate.get("service") or (top.service if top else affected_service))
-        try:
-            confidence = float(candidate.get("confidence") or (top.score if top else 0.2))
-        except (TypeError, ValueError):
-            confidence = 0.2
+        raw_conf = candidate.get("confidence")
+        if raw_conf is None or (raw_conf == 0.0 and top and top.confidence > 0.0 and "no valid evidence" in str(assessment.get("escalation_reason") or "")):
+            confidence = top.confidence if top else 0.2
+        else:
+            try:
+                confidence = float(raw_conf if raw_conf is not None else (top.confidence if top else 0.2))
+            except (TypeError, ValueError):
+                confidence = 0.2
         confidence = max(0.0, min(1.0, confidence))
 
         recommended_action = str(assessment.get("recommended_action") or "").strip().lower()
-        if recommended_action not in ALLOWED_RECOMMENDATIONS:
-            recommended_action = self._deterministic_recommendation(evidence)
+        if recommended_action not in ALLOWED_RECOMMENDATIONS or recommended_action == "none":
+            det_action = self._deterministic_recommendation(evidence, bundle)
+            if det_action != "none":
+                recommended_action = det_action
+            elif recommended_action not in ALLOWED_RECOMMENDATIONS:
+                recommended_action = "none"
         target = str(assessment.get("recommended_target") or root_service or "")
         cross_partition = bool(root_partition and root_partition != partition)
         if cross_partition:
@@ -806,9 +529,14 @@ class Investigator:
                 evidence_count=len(evidence),
                 cross_partition=cross_partition,
             )
-        rationale = str(assessment.get("rationale") or assessment.get("falsification") or "").strip()
+        rationale = str(assessment.get("rationale") or "").strip()
         if not rationale and top:
             rationale = top.rationale
+        falsification = str(assessment.get("falsification") or "").strip()
+        if not falsification:
+            falsification = (
+                f"Re-checking {root_service or partition} traces/logs shows no errors and probes stay healthy."
+            )
 
         escalation_reasons: list[str] = []
         if cross_partition:
@@ -823,9 +551,13 @@ class Investigator:
         if errors and len(evidence) <= 2:
             escalation_reasons.append("investigation could not collect enough evidence")
         llm_reason = str(assessment.get("escalation_reason") or "").strip()
-        if llm_reason:
+        if llm_reason and "no valid evidence" not in llm_reason:
             escalation_reasons.append(llm_reason)
-        escalate = bool(assessment.get("escalate")) or bool(escalation_reasons)
+        elif llm_reason and not (bundle and bundle.candidates):
+            escalation_reasons.append(llm_reason)
+        escalate = bool(escalation_reasons) or (
+            bool(assessment.get("escalate")) and "no valid evidence" not in llm_reason
+        )
         escalation_target = str(
             assessment.get("escalation_target")
             or (root_partition if cross_partition else partition)
@@ -833,10 +565,16 @@ class Investigator:
         ).strip()
         escalation_reason = "; ".join(dict.fromkeys(escalation_reasons))
         if escalate and not cross_partition:
-            # Never recommend a mutating action when confidence is low or the
-            # evidence is insufficient. Escalate instead.
             recommended_action = "escalate"
             target = partition
+
+        cited_ids = [
+            str(eid)
+            for eid in (assessment.get("evidence_ids") or [])
+            if str(eid).strip()
+        ]
+        if not cited_ids:
+            cited_ids = [item.id for item in evidence if item.id and not self._evidence_failed(item)][:8]
 
         return InvestigationResult(
             summary=summary,
@@ -853,11 +591,18 @@ class Investigator:
             evidence=evidence,
             candidates=candidates,
             error="; ".join(errors[-5:]),
+            falsification=falsification,
+            evidence_ids=cited_ids,
+            causal_chain=[s.model_dump() for s in bundle.causal_chain] if bundle else [],
+            correlated_timeline=[t.model_dump() for t in bundle.correlated_timeline] if bundle else [],
+            change_correlations=[c.model_dump() for c in bundle.change_correlations] if bundle else [],
+            slo_impacts=[s.model_dump() for s in bundle.slo_impacts] if bundle else [],
+            golden_signals=[g.model_dump() for g in bundle.golden_signals] if bundle else [],
+            deep_links=[d.model_dump() for d in bundle.deep_links] if bundle else [],
         )
 
     @staticmethod
     def _evidence_failed(item: EvidenceDraft) -> bool:
-        """True when the collector could not query the signal at all."""
         summary = item.result_summary.strip().lower()
         return (
             summary == "no data"
@@ -915,6 +660,7 @@ class Investigator:
         alerts: list[dict],
         evidence: list[EvidenceDraft],
     ) -> list[ImprovementDraft]:
+        partition = str(incident.get("partition") or "platform").strip() or "platform"
         metric_evidence = [item for item in evidence if item.kind == "metric"]
         failed_metric_evidence = [
             item for item in metric_evidence if Investigator._evidence_failed(item)
@@ -929,21 +675,26 @@ class Investigator:
         trace_text = Investigator._evidence_text(evidence, "trace")
         alert_names = {str(alert.get("alertname") or "") for alert in alerts}
         pusher_alert = any(name.startswith("GuardianPusher") for name in alert_names)
+        pusher_name = next(
+            (
+                str((alert.get("labels") or {}).get("guardian_pusher") or "").strip()
+                for alert in alerts
+                if (alert.get("labels") or {}).get("guardian_pusher")
+            ),
+            "target pusher",
+        )
         custom_metrics = any(
             item.query.startswith("count by (__name__)")
             and "no samples" not in item.result_summary.lower()
             for item in reliable_metric_evidence
         )
-        # Only claim the standard metric pack is missing when every metric
-        # query actually succeeded. A 400/timeout means "unknown", not "empty",
-        # and must not turn into a product change proposal.
         standard_metrics_missing = (
             not failed_metric_evidence
             and 'up{guardian_partition="' in metric_text
             and "no samples" in metric_text
             and "guardian_probe_up" in metric_text
         )
-        no_error_logs = "0 records" in log_text or "no records" in log_text
+        no_error_logs = "0 records" in log_text or "no records" in log_text or "no errors" in log_text
         no_traces = "no traces" in trace_text or "0 traces" in trace_text
         suggestions: list[ImprovementDraft] = []
 
@@ -953,7 +704,7 @@ class Investigator:
                     title="Expose a per-pusher heartbeat gauge and alert on it",
                     category="metrics",
                     rationale=(
-                        "The alert targets guardian_pusher=k8s-main, but the evidence pack "
+                        f"The alert targets guardian_pusher={pusher_name}, but the evidence pack "
                         "queries health by guardian_partition. Registry pusher metrics exist, "
                         "yet there is no simple guardian_pusher_healthy/heartbeat series for "
                         "dashboards and paging rules."
@@ -961,9 +712,7 @@ class Investigator:
                     proposed_change=(
                         "Add `guardian_pusher_heartbeat_age_seconds{guardian_pusher,partition}` "
                         "and `guardian_pusher_healthy{guardian_pusher,partition}` gauges (or "
-                        "recording rules over guardian_registry_pusher_heartbeat_age_seconds). "
-                        "Point GuardianPusherUnhealthy and GuardianPusherHeartbeatStale at those "
-                        "series and add a per-pusher dashboard panel."
+                        "recording rules over guardian_registry_pusher_heartbeat_age_seconds)."
                     ),
                     target="guardian/internal/pusher + stratatools/partitions/monitoring",
                     confidence=0.82,
@@ -974,15 +723,12 @@ class Investigator:
                     title="Log pusher heartbeat and task failures with structured fields",
                     category="logs",
                     rationale=(
-                        "The error-log query returned no records. That does not prove the "
-                        "pusher is healthy: heartbeat expiry, registration failures, and task "
-                        "failures are not logged with enough structured context to investigate."
+                        "The error-log query returned no records for this pusher alert. Heartbeat "
+                        "expiry, registration failures, and task failures should log structured context."
                     ),
                     proposed_change=(
-                        "Emit structured WARN/ERROR logs in guardian-pusher-k8s on heartbeat "
-                        "expiry, registration failure, and task failure, including "
-                        "guardian_pusher, partition, task_id, and error. Add a periodic debug "
-                        "heartbeat line and document the field names for Doctor searches."
+                        "Emit structured WARN/ERROR logs on heartbeat expiry, registration failure, "
+                        "and task failure including guardian_pusher, partition, task_id, and error."
                     ),
                     target="guardian/internal/pusher",
                     confidence=0.68,
@@ -992,22 +738,17 @@ class Investigator:
         if standard_metrics_missing:
             suggestions.append(
                 ImprovementDraft(
-                    title="Add standard process and HTTP metrics with partition labels",
+                    title=f"Add standard process and HTTP metrics with partition={partition} labels",
                     category="metrics",
                     rationale=(
-                        "`guardian_probe_up` exists for doctor services, while `up`, "
-                        "`process_cpu_seconds_total`, `process_resident_memory_bytes`, and "
-                        "`http_requests_total` have no samples for guardian_partition=doctor. "
-                        "The current metric pack therefore cannot distinguish an idle service "
-                        "from a missing scrape."
+                        f"`guardian_probe_up` exists for `{partition}`, while `up` and standard "
+                        f"process/HTTP series returned no samples for guardian_partition={partition}."
                     ),
                     proposed_change=(
-                        "Fix the OTel Collector/Prometheus receiver relabeling so standard "
-                        "process/HTTP metrics retain guardian_partition=doctor, or expose "
-                        "equivalent doctor_* series. Add dashboard panels and Nightwatch "
-                        "queries for the metrics that actually exist."
+                        f"Ensure OTel Collector / Prometheus relabeling preserves `guardian_partition={partition}` "
+                        "on process/HTTP metrics so investigations can separate idle services from missing scrapes."
                     ),
-                    target="stratatools/partitions/opentelemetry + doctor services",
+                    target=f"stratatools/partitions/opentelemetry + {partition}",
                     confidence=0.74,
                 )
             )
@@ -1015,20 +756,17 @@ class Investigator:
         if custom_metrics:
             suggestions.append(
                 ImprovementDraft(
-                    title="Use existing doctor_* and go_* metrics in dashboards and investigations",
+                    title=f"Use existing {partition}_* and go_* metrics in dashboards and investigations",
                     category="dashboard",
                     rationale=(
-                        "The investigation found custom doctor_* and go_* series, but the "
-                        "fixed `up`/process/HTTP queries returned empty. The data exists; the "
-                        "queries and dashboard coverage do not point at it."
+                        f"Custom `{partition}_*` / `go_*` series were discovered in `{partition}`, "
+                        "while generic process/HTTP queries returned empty."
                     ),
                     proposed_change=(
-                        "Add dashboard panels and recording rules for doctor_component_up, "
-                        "doctor_ingest_*, doctor_federation_*, and go_* metrics. Extend "
-                        "Nightwatch's metric discovery to include the names returned by "
-                        "`count by (__name__)` and to query them by service."
+                        f"Add dashboard panels and recording rules for the `{partition}_*` and `go_*` "
+                        "metrics discovered via `count by (__name__)`."
                     ),
-                    target="stratatools/partitions/monitoring + agent/nightwatch",
+                    target=f"stratatools/partitions/monitoring + {partition}",
                     confidence=0.7,
                 )
             )
@@ -1036,18 +774,17 @@ class Investigator:
         if no_error_logs and not pusher_alert:
             suggestions.append(
                 ImprovementDraft(
-                    title="Add structured error-path logging for the affected service",
+                    title=f"Add structured error-path logging for `{partition}`",
                     category="logs",
                     rationale=(
-                        "The error-log query returned no records. The investigation cannot "
-                        "distinguish a clean service from one that never logs its failure path."
+                        f"No error logs matched in `{partition}` during the incident window. "
+                        "Structured error logs with trace_id help distinguish clean behavior from silent failures."
                     ),
                     proposed_change=(
-                        "Add structured WARN/ERROR logs around request failures, probe "
-                        "failures, and state transitions, including service, partition, and "
-                        "trace/span IDs where available."
+                        "Emit structured WARN/ERROR logs on request failures, probe failures, and "
+                        "state transitions including service, partition, and trace_id."
                     ),
-                    target=str(incident.get("partition") or ""),
+                    target=partition,
                     confidence=0.55,
                 )
             )
@@ -1055,18 +792,17 @@ class Investigator:
         if no_traces:
             suggestions.append(
                 ImprovementDraft(
-                    title="Enable OTLP tracing for the affected service",
+                    title=f"Enable OTLP tracing for `{partition}`",
                     category="traces",
                     rationale=(
-                        "The trace query returned no traces. Without spans, Nightwatch cannot "
-                        "separate latency, dependency, and error causes."
+                        f"No traces were returned for `{partition}`. Without spans, root-cause "
+                        "analysis cannot isolate leaf failing dependencies."
                     ),
                     proposed_change=(
                         "Instrument the service with OTLP and export to Doctor; ensure "
-                        "guardian_partition, service.name, and trace context propagate to "
-                        "downstream calls."
+                        "guardian_partition, service.name, and trace context propagate downstream."
                     ),
-                    target=str(incident.get("partition") or ""),
+                    target=partition,
                     confidence=0.6,
                 )
             )
@@ -1089,7 +825,20 @@ class Investigator:
         return merged[:4]
 
     @staticmethod
-    def _deterministic_recommendation(evidence: list[EvidenceDraft]) -> str:
+    def _deterministic_recommendation(
+        evidence: list[EvidenceDraft],
+        bundle: rca_engine.CorrelationBundle | None = None,
+    ) -> str:
+        if bundle is not None:
+            if bundle.guardian_analysis.get("drifted_intents"):
+                return "reconcile"
+            if any(c.rollback for c in bundle.change_correlations):
+                return "rollback"
+            if bundle.change_correlations:
+                ch0 = bundle.change_correlations[0]
+                if ch0.minutes_before_onset is not None and -5.0 <= ch0.minutes_before_onset <= 20.0:
+                    if any(t in ch0.health_status.lower() for t in ("fail", "degrad", "error", "unhealthy")):
+                        return "rollback"
         text = " ".join(
             f"{item.query} {item.result_summary}" for item in evidence if item.kind == "metric"
         ).lower()

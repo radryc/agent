@@ -43,6 +43,15 @@ def _source_for(kind: str) -> str:
     return "doctor"
 
 
+def _is_empty_summary(summary: str) -> bool:
+    lowered = (summary or "").strip().lower()
+    return (
+        not lowered
+        or lowered in {"no data", "no samples", "no records", "no traces", "no topology", "no history"}
+        or lowered.startswith(("unavailable", "query failed", "0 records", "0 traces"))
+    )
+
+
 def _reports_from_pack(
     pack: dict[str, Any],
 ) -> tuple[TelemetryReport, TopologyReport, list[RootCauseCandidate]]:
@@ -50,18 +59,21 @@ def _reports_from_pack(
     partition = str(incident.get("partition") or "")
     telemetry = TelemetryReport(partition=partition)
     topology = TopologyReport(partition=partition)
-    for item in pack.get("evidence") or []:
+    for idx, item in enumerate(pack.get("evidence") or []):
         if not isinstance(item, dict):
             continue
         raw_kind = str(item.get("kind") or "")
         kind = _KIND_MAP.get(raw_kind, "topology")
         summary = str(item.get("summary") or "")
+        ev_id = str(item.get("id") or f"ev-{idx}")
         record = EvidenceRecord(
+            id=ev_id,
             kind=kind,  # type: ignore[arg-type]
             source=_source_for(raw_kind),  # type: ignore[arg-type]
             query=str(item.get("query") or ""),
             result_summary=summary,
-            empty="empty" in summary.lower(),
+            empty=_is_empty_summary(summary),
+            metadata=item.get("metadata") if isinstance(item.get("metadata"), dict) else {},
         )
         if kind == "metric":
             telemetry.metrics_queried.append(record.query)
@@ -97,6 +109,8 @@ def _reports_from_pack(
                     score=float(item.get("score") or 0.0),
                     confidence=float(item.get("confidence") or item.get("score") or 0.0),
                     rationale=str(item.get("rationale") or ""),
+                    relation=str(item.get("relation") or ""),
+                    signals=item.get("signals") or [],
                 )
             )
         except Exception:
@@ -162,7 +176,7 @@ async def assess_with_flow(pack: dict[str, Any]) -> dict[str, Any]:
     message = (
         f"Nightwatch shadow investigation. Incident: {incident.get('title') or incident.get('id')}. "
         f"Alerting partition: {partition}. Alerts: {alert_names or 'none'}. "
-        "Cite evidence IDs in the rationale. Recommend only actions from the "
+        "Cite exact evidence IDs in evidence_ids and rationale. Recommend only actions from the "
         "Nightwatch catalog; never execute anything."
     )
     evidence_ids = [
@@ -174,6 +188,13 @@ async def assess_with_flow(pack: dict[str, Any]) -> dict[str, Any]:
         message += " Available evidence IDs: " + ", ".join(evidence_ids[:20]) + "."
     telemetry, topology, candidates = _reports_from_pack(pack)
     golden_signals = analyze_golden_signals(telemetry, topology)
+    correlation_context = {
+        "candidates": [c.model_dump() for c in candidates],
+        "alerts": alerts[:8],
+        "causal_chain": pack.get("causal_chain") or [],
+        "change_correlations": pack.get("change_correlations") or [],
+        "slo_impacts": pack.get("slo_impacts") or [],
+    }
     try:
         verdict = await _synthesize_verdict(
             message=message,
@@ -184,6 +205,7 @@ async def assess_with_flow(pack: dict[str, Any]) -> dict[str, Any]:
             task_name="outage_otto.nightwatch",
             profile=settings.nightwatch_llm_profile or default_profile(),
             golden_signals=golden_signals,
+            correlation_context=correlation_context,
         )
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("Flow assessment failed; using legacy assessor: %s", exc)

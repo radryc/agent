@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 EventSink = Callable[[dict], Awaitable[None]]
 
 AGENT_NAMES = {
+    "rca_correlator": "RCA Correlator",
     "telemetry_hound": "TelemetryHound",
     "topology_auditor": "TopologyAuditor",
     "software_steve": "SoftwareSteve",

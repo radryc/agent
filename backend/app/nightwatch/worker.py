@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,8 @@ from app.nightwatch.store import NightwatchStore
 logger = logging.getLogger(__name__)
 
 INVESTIGATION_COOLDOWN = timedelta(minutes=5)
+FAST_REINVESTIGATE_DEBOUNCE = timedelta(seconds=30)
+_SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2, "page": 3}
 
 
 class NightwatchWorker:
@@ -146,13 +149,23 @@ class NightwatchWorker:
                     item["fingerprint"] for item in await self.store.list_alerts(incident["id"])
                 }
             await self.store.upsert_alert(incident["id"], alert)
-            if (
+            new_alert_attached = (
                 not created_new
                 and incident is not None
-                and alert.get("fingerprint")
+                and bool(alert.get("fingerprint"))
                 and alert["fingerprint"] not in existing_fingerprints
                 and str(alert.get("status")) in {"firing", "pending"}
-            ):
+            )
+            severity_increased = False
+            if not created_new and incident is not None:
+                old_rank = _SEVERITY_RANK.get(str(incident.get("severity") or "").lower(), 1)
+                new_rank = _SEVERITY_RANK.get(str(alert.get("severity") or "").lower(), 1)
+                if new_rank > old_rank:
+                    severity_increased = True
+                    await self.store.update_incident(
+                        incident["id"], severity=str(alert.get("severity") or incident["severity"])
+                    )
+            if new_alert_attached:
                 await self.store.append_event(
                     incident_id=incident["id"],
                     type="alert.attached",
@@ -165,7 +178,10 @@ class NightwatchWorker:
                 )
 
             if str(alert.get("status")) in {"firing", "pending"}:
-                await self._maybe_investigate(incident["id"])
+                await self._maybe_investigate(
+                    incident["id"],
+                    urgent=(new_alert_attached or severity_increased),
+                )
 
         await self._close_resolved_incidents(partition)
         await self._escalate_stale(partition)
@@ -211,22 +227,25 @@ class NightwatchWorker:
                 },
             )
 
-    async def _maybe_investigate(self, incident_id: str) -> None:
+    async def _maybe_investigate(
+        self, incident_id: str, *, force: bool = False, urgent: bool = False
+    ) -> dict | None:
         incident = await self.store.get_incident(incident_id)
         if not incident:
-            return
-        if incident["status"] not in {"open", "investigating"}:
-            return
+            return None
+        if not force and incident["status"] not in {"open", "investigating"}:
+            return None
         last = incident.get("last_investigated_at")
-        if last:
+        if last and not force:
             try:
                 last_dt = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
                 if last_dt.tzinfo is not None:
                     last_dt = last_dt.astimezone(timezone.utc).replace(tzinfo=None)
             except ValueError:
                 last_dt = None
-            if last_dt and datetime.utcnow() - last_dt < INVESTIGATION_COOLDOWN:
-                return
+            cooldown = FAST_REINVESTIGATE_DEBOUNCE if urgent else INVESTIGATION_COOLDOWN
+            if last_dt and datetime.utcnow() - last_dt < cooldown:
+                return None
 
         alerts = incident.get("alerts") or []
         evidence_prefix = f"ev-{incident_id}-{uuid.uuid4().hex[:8]}"
@@ -235,7 +254,7 @@ class NightwatchWorker:
             incident_id=incident_id,
             type="investigation.started",
             summary=f"Shadow investigation started for {incident['title']}",
-            payload={"alert_count": len(alerts)},
+            payload={"alert_count": len(alerts), "forced": force},
         )
         try:
             result = await self.investigator.investigate(
@@ -268,11 +287,11 @@ class NightwatchWorker:
                         "reason": f"shadow investigation failed: {exc}",
                     },
                 )
-            return
+            return await self.store.get_incident(incident_id)
 
         evidence_ids: list[str] = []
         for index, draft in enumerate(result.evidence):
-            evidence_id = f"{evidence_prefix}-{index}"
+            evidence_id = getattr(draft, "id", "") or f"{evidence_prefix}-{index}"
             record = await self.store.add_evidence(
                 incident_id=incident_id,
                 evidence_id=evidence_id,
@@ -283,6 +302,7 @@ class NightwatchWorker:
                 result_summary=draft.result_summary,
                 result_hash=draft.result_hash,
                 source=draft.source,
+                metadata=getattr(draft, "metadata", None) or None,
             )
             evidence_ids.append(record["id"])
 
@@ -310,18 +330,24 @@ class NightwatchWorker:
                     evidence_ids=evidence_ids,
                 )
 
-        for candidate in result.candidates:
-            await self.store.add_finding(
-                incident_id=incident_id,
-                candidate_partition=candidate.partition,
-                candidate_service=candidate.service,
-                score=candidate.score,
-                confidence=candidate.confidence,
-                rationale=candidate.rationale,
-                handoff_status="handed_off" if result.cross_partition else "none",
-            )
-
         handoff_status = "handed_off" if result.cross_partition else "none"
+        await self.store.replace_findings(
+            incident_id,
+            [
+                {
+                    "candidate_partition": candidate.partition,
+                    "candidate_service": candidate.service,
+                    "score": candidate.score,
+                    "confidence": candidate.confidence,
+                    "rationale": candidate.rationale,
+                    "relation": getattr(candidate, "relation", ""),
+                    "signals": getattr(candidate, "signals", []),
+                    "handoff_status": handoff_status,
+                }
+                for candidate in result.candidates
+            ],
+        )
+
         escalation_status = "recommended" if result.escalate else "none"
         await self.store.update_incident(
             incident_id,
@@ -338,6 +364,15 @@ class NightwatchWorker:
             recommended_action=result.recommended_action,
             recommendation_target=result.recommendation_target,
             investigation_error=result.error or None,
+            rationale=result.rationale or None,
+            falsification=getattr(result, "falsification", "") or None,
+            causal_chain_json=json.dumps(getattr(result, "causal_chain", []) or [], default=str),
+            timeline_json=json.dumps(getattr(result, "correlated_timeline", []) or [], default=str),
+            change_correlation_json=json.dumps(getattr(result, "change_correlations", []) or [], default=str),
+            slo_impacts_json=json.dumps(getattr(result, "slo_impacts", []) or [], default=str),
+            golden_signals_json=json.dumps(getattr(result, "golden_signals", []) or [], default=str),
+            evidence_ids_json=json.dumps(getattr(result, "evidence_ids", []) or evidence_ids[:10], default=str),
+            deep_links_json=json.dumps(getattr(result, "deep_links", []) or [], default=str),
         )
         await self.store.append_event(
             incident_id=incident_id,
@@ -398,6 +433,45 @@ class NightwatchWorker:
                     "cross_partition": result.cross_partition,
                 },
                 evidence_ids=evidence_ids,
+            )
+        await self._correlate_related_incidents(incident_id, incident, result)
+        return await self.store.get_incident(incident_id)
+
+    async def _correlate_related_incidents(
+        self, incident_id: str, incident: dict, result
+    ) -> None:
+        """Link open incidents across partitions that share an upstream root cause."""
+        rc_part = str(result.root_cause_partition or "").strip()
+        rc_svc = str(result.root_cause_service or "").strip()
+        if not rc_part:
+            return
+        open_incidents = await self.store.list_incidents(limit=100)
+        existing_related = set(incident.get("related_incident_ids") or [])
+        newly_linked: list[str] = []
+        for other in open_incidents:
+            oid = other["id"]
+            if oid == incident_id or other["status"] == "resolved":
+                continue
+            o_part = str(other.get("partition") or "")
+            o_rc_part = str(other.get("root_cause_partition") or "")
+            o_rc_svc = str(other.get("root_cause_service") or "")
+            same_upstream = bool(
+                o_rc_part
+                and o_rc_part == rc_part
+                and (not rc_svc or not o_rc_svc or o_rc_svc == rc_svc)
+            )
+            direct_match = (o_part == rc_part) or (o_rc_part == incident["partition"])
+            if same_upstream or direct_match:
+                if oid not in existing_related:
+                    newly_linked.append(oid)
+                await self.store.link_related_incidents(oid, [incident_id])
+        if newly_linked:
+            await self.store.link_related_incidents(incident_id, newly_linked)
+            await self.store.append_event(
+                incident_id=incident_id,
+                type="incident.correlated",
+                summary=f"Correlated with {len(newly_linked)} related open incident(s) sharing root cause {rc_part}/{rc_svc}.",
+                payload={"related_incident_ids": newly_linked, "root_cause_partition": rc_part},
             )
 
     async def _close_resolved_incidents(self, partition: str) -> None:

@@ -4,18 +4,26 @@ import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
+  CheckCircle2,
   ChevronRight,
+  CircleAlert,
   CircleCheck,
   Clock,
+  ExternalLink,
   Eye,
+  FlaskConical,
   GitBranch,
+  GitCommitHorizontal,
   Hand,
+  Link2,
+  MessageSquare,
   Moon,
   RefreshCw,
   Search,
   ShieldAlert,
   Sparkles,
   Wrench,
+  Zap,
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
@@ -67,6 +75,32 @@ function statusClass(status: string): string {
   }
 }
 
+const STAGE_STYLES: Record<string, string> = {
+  change: "border-amber-500/40 bg-amber-500/10 text-amber-300",
+  root_cause: "border-rose-500/40 bg-rose-500/10 text-rose-300",
+  propagation: "border-orange-500/40 bg-orange-500/10 text-orange-300",
+  symptom: "border-sky-500/40 bg-sky-500/10 text-sky-300",
+  impact: "border-purple-500/40 bg-purple-500/10 text-purple-300",
+};
+
+const SIGNAL_LABELS: Record<string, string> = {
+  trace_leaf: "Trace Leaf",
+  rollout_change: "Rollout",
+  topology_probe: "Topology/Probe",
+  alert_precedence: "Precedence",
+  log_spike: "Log Spike",
+  metric_shift: "Metric Shift",
+};
+
+function resolveDeepLink(
+  product: "doctor" | "guardian",
+  path: string,
+  publicUrls: { doctor?: string; guardian?: string }
+): string {
+  const base = (product === "doctor" ? publicUrls.doctor : publicUrls.guardian)?.replace(/\/$/, "");
+  return base ? `${base}${path}` : path;
+}
+
 function EventIcon({ event }: { event: NightwatchEvent }) {
   const props = { size: 14, className: "shrink-0" };
   switch (event.type) {
@@ -78,6 +112,7 @@ function EventIcon({ event }: { event: NightwatchEvent }) {
     case "finding.local":
       return <Sparkles {...props} className="shrink-0 text-violet-400" />;
     case "finding.cross_partition":
+    case "incident.correlated":
       return <GitBranch {...props} className="shrink-0 text-amber-400" />;
     case "escalation.recommended":
       return <ShieldAlert {...props} className="shrink-0 text-rose-400" />;
@@ -90,13 +125,28 @@ function EventIcon({ event }: { event: NightwatchEvent }) {
   }
 }
 
-function EvidenceCard({ evidence }: { evidence: NightwatchEvidence }) {
+function EvidenceCard({
+  evidence,
+  highlighted,
+}: {
+  evidence: NightwatchEvidence;
+  highlighted: boolean;
+}) {
   return (
-    <details className="rounded-lg border border-dark-600 bg-dark-800/60 px-3 py-2">
+    <details
+      id={`nw-ev-${evidence.id}`}
+      open={highlighted}
+      className={`rounded-lg border px-3 py-2 ${
+        highlighted
+          ? "border-violet-400 bg-violet-500/10"
+          : "border-dark-600 bg-dark-800/60"
+      }`}
+    >
       <summary className="flex cursor-pointer list-none items-center gap-2 text-xs text-gray-300">
         <span className="rounded bg-dark-600 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-gray-400">
           {evidence.kind}
         </span>
+        <span className="font-mono text-[10px] text-violet-300">{evidence.id}</span>
         <span className="min-w-0 flex-1 truncate">{evidence.query}</span>
         <span className="text-gray-600">{evidence.source}</span>
       </summary>
@@ -169,18 +219,55 @@ function ImprovementCard({
   );
 }
 
+type EvidenceFilter = "all" | "trace" | "log" | "metric" | "topology";
+
 function IncidentDetail({
   incident,
   onHandoff,
+  onReinvestigate,
+  onInvestigateChat,
+  onSelectIncident,
+  reinvestigating,
+  chatBusy,
   proposalBusy,
+  publicUrls,
 }: {
   incident: NightwatchIncidentDetail;
   onHandoff: (improvement: NightwatchImprovement) => void;
+  onReinvestigate: () => void;
+  onInvestigateChat: () => void;
+  onSelectIncident: (id: string) => void;
+  reinvestigating: boolean;
+  chatBusy: boolean;
   proposalBusy: string | null;
+  publicUrls: { doctor?: string; guardian?: string };
 }) {
+  const [evidenceFilter, setEvidenceFilter] = useState<EvidenceFilter>("all");
+  const [highlightedEvidence, setHighlightedEvidence] = useState<string | null>(null);
+  const [timelineTab, setTimelineTab] = useState<"telemetry" | "ledger">(
+    incident.correlated_timeline?.length ? "telemetry" : "ledger"
+  );
+
   const confidence = Math.max(0, Math.min(1, incident.confidence ?? 0));
   const escalated =
     incident.escalation_status === "recommended" || incident.escalation_status === "escalated";
+  const burningSlos = (incident.slo_impacts || []).filter((s) =>
+    ["fast_burn", "slow_burn", "exhausted"].includes((s.status || "").toLowerCase())
+  );
+
+  const jumpToEvidence = (eid: string) => {
+    setEvidenceFilter("all");
+    setHighlightedEvidence(eid);
+    window.setTimeout(() => {
+      document.getElementById(`nw-ev-${eid}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 40);
+  };
+
+  const filteredEvidence = useMemo(() => {
+    if (evidenceFilter === "all") return incident.evidence;
+    return incident.evidence.filter((e) => e.kind === evidenceFilter);
+  }, [evidenceFilter, incident.evidence]);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -193,6 +280,24 @@ function IncidentDetail({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="s-btn s-btn-primary"
+            disabled={chatBusy}
+            onClick={onInvestigateChat}
+          >
+            <MessageSquare size={14} />
+            {chatBusy ? "Opening Otto…" : "Investigate with Otto"}
+          </button>
+          <button
+            type="button"
+            className="s-btn s-btn-secondary"
+            disabled={reinvestigating}
+            onClick={onReinvestigate}
+          >
+            <RefreshCw size={14} className={reinvestigating ? "animate-spin" : ""} />
+            {reinvestigating ? "Investigating…" : "Re-investigate"}
+          </button>
           <span className={`s-status ${severityClass(incident.severity)}`}>
             {incident.severity}
           </span>
@@ -203,6 +308,107 @@ function IncidentDetail({
           {escalated && <span className="s-badge">escalation recommended</span>}
         </div>
       </div>
+
+      {!!incident.deep_links?.length && (
+        <div className="flex flex-wrap items-center gap-2">
+          {incident.deep_links.map((link, idx) => (
+            <a
+              key={`${link.product}-${idx}`}
+              href={resolveDeepLink(link.product, link.path, publicUrls)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-md border border-dark-600 bg-dark-800 px-2.5 py-1 text-xs text-gray-300 hover:border-violet-400/60 hover:text-violet-200"
+            >
+              <Link2 size={12} />
+              {link.label}
+              <ExternalLink size={11} className="text-gray-500" />
+            </a>
+          ))}
+        </div>
+      )}
+
+      {!!incident.causal_chain?.length && (
+        <div className="s-card">
+          <div className="s-card__header">
+            <h3 className="s-card__title">Causal chain</h3>
+            <span className="s-badge">{incident.causal_chain.length} steps</span>
+          </div>
+          <div className="s-card__body space-y-2">
+            {incident.causal_chain.map((step, idx) => (
+              <div
+                key={`${step.stage}-${idx}`}
+                className="flex flex-wrap items-start gap-2 rounded-lg border border-dark-600 bg-dark-800/60 px-3 py-2 text-xs"
+              >
+                <span
+                  className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide ${
+                    STAGE_STYLES[step.stage] || "border-dark-500 text-gray-400"
+                  }`}
+                >
+                  {step.stage.replace("_", " ")}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-gray-200">{step.summary}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-gray-500">
+                    {step.service && (
+                      <span className="font-mono text-gray-400">
+                        {step.partition ? `${step.partition}/` : ""}
+                        {step.service}
+                      </span>
+                    )}
+                    {step.timestamp && <span>· {formatTime(step.timestamp)}</span>}
+                    {(step.evidence_ids || []).map((eid) => (
+                      <button
+                        key={eid}
+                        type="button"
+                        onClick={() => jumpToEvidence(eid)}
+                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 hover:bg-dark-600"
+                      >
+                        {eid}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!!incident.change_correlations?.length && (
+        <div className="s-card">
+          <div className="s-card__header">
+            <h3 className="s-card__title">Recent rollouts near onset</h3>
+            <span className="s-badge">{incident.change_correlations.length}</span>
+          </div>
+          <div className="s-card__body space-y-2">
+            {incident.change_correlations.slice(0, 3).map((ch, idx) => (
+              <div
+                key={`${ch.intent}-${ch.revision}-${idx}`}
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-dark-600 bg-dark-800/60 px-3 py-2 text-xs"
+              >
+                <GitCommitHorizontal size={14} className="shrink-0 text-amber-400" />
+                <span className="font-mono text-gray-200">
+                  {ch.intent}
+                  {ch.revision ? ` @ ${ch.revision.slice(0, 12)}` : ""}
+                </span>
+                {typeof ch.minutes_before_onset === "number" && (
+                  <span className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                    {ch.minutes_before_onset >= 0
+                      ? `${ch.minutes_before_onset}m before onset`
+                      : `${Math.abs(ch.minutes_before_onset)}m after onset`}
+                  </span>
+                )}
+                {ch.rollback && (
+                  <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300">
+                    rollback
+                  </span>
+                )}
+                {ch.summary && <span className="text-gray-400">{ch.summary}</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="s-card">
@@ -244,6 +450,75 @@ function IncidentDetail({
               <p className="text-sm leading-relaxed text-gray-300">{incident.summary}</p>
             )}
 
+            {incident.rationale && (
+              <div className="rounded-lg border border-dark-600 bg-dark-800/50 px-3 py-2 text-xs">
+                <p className="text-[10px] uppercase tracking-wide text-gray-500">Why</p>
+                <p className="mt-1 leading-relaxed text-gray-300">{incident.rationale}</p>
+                {!!incident.evidence_ids?.length && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {incident.evidence_ids.slice(0, 8).map((eid) => (
+                      <button
+                        key={eid}
+                        type="button"
+                        onClick={() => jumpToEvidence(eid)}
+                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 hover:bg-dark-600"
+                      >
+                        {eid}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {incident.falsification && (
+              <div className="flex items-start gap-2 rounded-lg border border-dark-600 bg-dark-800/40 px-3 py-2 text-xs text-gray-300">
+                <FlaskConical size={13} className="mt-0.5 shrink-0 text-gray-500" />
+                <div>
+                  <span className="text-[10px] uppercase tracking-wide text-gray-500">
+                    What would prove this wrong:{" "}
+                  </span>
+                  <span>{incident.falsification}</span>
+                </div>
+              </div>
+            )}
+
+            {!!burningSlos.length && (
+              <div className="flex flex-wrap gap-1.5">
+                {burningSlos.map((slo) => (
+                  <span
+                    key={slo.slo_id || slo.name}
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[10px] text-rose-300"
+                  >
+                    <Zap size={10} />
+                    SLO {slo.name || slo.slo_id}: {slo.status?.replace("_", " ")}
+                    {typeof slo.budget_remaining === "number"
+                      ? ` (${slo.budget_remaining.toFixed(0)}% left)`
+                      : ""}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {!!incident.golden_signals?.length && (
+              <div className="flex flex-wrap gap-1.5">
+                {incident.golden_signals.map((gs) => (
+                  <span
+                    key={gs.signal}
+                    title={gs.covered ? gs.evidence?.[0] : gs.gap}
+                    className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] capitalize ${
+                      gs.covered
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                        : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                    }`}
+                  >
+                    {gs.covered ? <CheckCircle2 size={10} /> : <CircleAlert size={10} />}
+                    {gs.signal}
+                  </span>
+                ))}
+              </div>
+            )}
+
             {escalated && (
               <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                 <p className="font-medium">Escalation recommended</p>
@@ -277,37 +552,111 @@ function IncidentDetail({
           </div>
         </div>
 
-        <div className="s-card">
-          <div className="s-card__header">
-            <h3 className="s-card__title">Alerts</h3>
-            <span className="s-badge">{incident.alerts.length}</span>
-          </div>
-          <div className="s-card__body space-y-2">
-            {incident.alerts.length === 0 && (
-              <p className="s-empty">No alerts attached.</p>
-            )}
-            {incident.alerts.map((alert) => (
-              <div
-                key={alert.fingerprint}
-                className="rounded-lg border border-dark-600 bg-dark-800/60 px-3 py-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="truncate text-sm text-gray-200">{alert.alertname}</p>
-                  <span className={`s-status ${statusClass(alert.status)}`}>
-                    {alert.status}
-                  </span>
+        <div className="space-y-4">
+          <div className="s-card">
+            <div className="s-card__header">
+              <h3 className="s-card__title">Alerts</h3>
+              <span className="s-badge">{incident.alerts.length}</span>
+            </div>
+            <div className="s-card__body space-y-2">
+              {incident.alerts.length === 0 && (
+                <p className="s-empty">No alerts attached.</p>
+              )}
+              {incident.alerts.map((alert) => (
+                <div
+                  key={alert.fingerprint}
+                  className="rounded-lg border border-dark-600 bg-dark-800/60 px-3 py-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="truncate text-sm text-gray-200">{alert.alertname}</p>
+                    <span className={`s-status ${statusClass(alert.status)}`}>
+                      {alert.status}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {alert.severity} · started {formatTime(alert.starts_at)}
+                  </p>
+                  {alert.annotations.summary && (
+                    <p className="mt-1 text-xs text-gray-400">{alert.annotations.summary}</p>
+                  )}
                 </div>
-                <p className="mt-1 text-xs text-gray-500">
-                  {alert.severity} · started {formatTime(alert.starts_at)}
-                </p>
-                {alert.annotations.summary && (
-                  <p className="mt-1 text-xs text-gray-400">{alert.annotations.summary}</p>
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
+
+          {!!incident.related_incident_ids?.length && (
+            <div className="s-card">
+              <div className="s-card__header">
+                <h3 className="s-card__title">Related incidents</h3>
+                <span className="s-badge">{incident.related_incident_ids.length}</span>
+              </div>
+              <div className="s-card__body flex flex-wrap gap-2">
+                {incident.related_incident_ids.map((rid) => (
+                  <button
+                    key={rid}
+                    type="button"
+                    onClick={() => onSelectIncident(rid)}
+                    className="s-btn s-btn-secondary font-mono text-xs"
+                  >
+                    <GitBranch size={12} className="text-amber-400" />
+                    {rid.slice(0, 14)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
+
+      {incident.findings.length > 0 && (
+        <div className="s-card">
+          <div className="s-card__header">
+            <h3 className="s-card__title">Candidates</h3>
+            <span className="s-badge">{incident.findings.length}</span>
+          </div>
+          <div className="s-card__body">
+            <div className="s-table-wrap">
+              <table className="s-table">
+                <thead>
+                  <tr>
+                    <th>Partition</th>
+                    <th>Service</th>
+                    <th>Score / Conf</th>
+                    <th>Signals</th>
+                    <th>Rationale</th>
+                    <th>Handoff</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {incident.findings.map((finding) => (
+                    <tr key={finding.id}>
+                      <td>{finding.candidate_partition}</td>
+                      <td className="font-mono text-xs">{finding.candidate_service}</td>
+                      <td className="whitespace-nowrap font-mono text-xs">
+                        {Math.round(finding.score * 100)}% / {Math.round(finding.confidence * 100)}%
+                      </td>
+                      <td>
+                        <div className="flex flex-wrap gap-1">
+                          {(finding.signals || []).map((sig) => (
+                            <span
+                              key={sig.signal}
+                              className="rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-300"
+                            >
+                              {SIGNAL_LABELS[sig.signal] || sig.signal}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="max-w-xs text-xs text-gray-400">{finding.rationale || "—"}</td>
+                      <td>{finding.handoff_status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="s-card">
         <div className="s-card__header">
@@ -342,79 +691,122 @@ function IncidentDetail({
         <div className="s-card">
           <div className="s-card__header">
             <h3 className="s-card__title">Timeline</h3>
-            <span className="s-badge">{incident.events.length} events</span>
+            <div className="flex items-center gap-1 rounded border border-dark-600 bg-dark-900/60 p-0.5 text-[10px]">
+              <button
+                type="button"
+                onClick={() => setTimelineTab("telemetry")}
+                className={`rounded px-2 py-0.5 ${
+                  timelineTab === "telemetry" ? "bg-dark-600 text-gray-100" : "text-gray-500"
+                }`}
+              >
+                Telemetry ({incident.correlated_timeline?.length ?? 0})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTimelineTab("ledger")}
+                className={`rounded px-2 py-0.5 ${
+                  timelineTab === "ledger" ? "bg-dark-600 text-gray-100" : "text-gray-500"
+                }`}
+              >
+                Audit Ledger ({incident.events.length})
+              </button>
+            </div>
           </div>
           <div className="s-card__body">
-            <ol className="space-y-3">
-              {incident.events.map((event) => (
-                <li key={event.id} className="flex gap-3">
-                  <div className="flex flex-col items-center">
-                    <EventIcon event={event} />
-                    <span className="mt-1 h-full w-px bg-dark-600" />
-                  </div>
-                  <div className="min-w-0 pb-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-medium text-gray-200">{event.summary}</span>
-                      <span className="text-[10px] text-gray-600">{formatTime(event.ts)}</span>
+            {timelineTab === "telemetry" ? (
+              <ol className="space-y-2">
+                {(!incident.correlated_timeline || incident.correlated_timeline.length === 0) && (
+                  <p className="s-empty">No correlated telemetry timeline items yet.</p>
+                )}
+                {(incident.correlated_timeline ?? []).map((item, idx) => (
+                  <li
+                    key={`${item.ts}-${idx}`}
+                    className="flex items-start gap-2 rounded border border-dark-600 bg-dark-800/50 px-2.5 py-2 text-xs"
+                  >
+                    <span className="shrink-0 font-mono text-[10px] text-gray-500">
+                      {formatTime(item.ts)}
+                    </span>
+                    <span className="shrink-0 rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[9px] uppercase text-gray-300">
+                      {item.kind.replace("_", " ")}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium text-gray-200">{item.title}</p>
+                      {item.detail && (
+                        <p className="truncate text-[11px] text-gray-400" title={item.detail}>
+                          {item.detail}
+                        </p>
+                      )}
                     </div>
-                    <p className="text-[10px] uppercase tracking-wide text-gray-600">
-                      {event.type} · {event.actor} · seq {event.seq}
-                    </p>
-                  </div>
-                </li>
-              ))}
-            </ol>
+                    {item.evidence_id && (
+                      <button
+                        type="button"
+                        onClick={() => jumpToEvidence(item.evidence_id!)}
+                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[10px] text-violet-300"
+                      >
+                        {item.evidence_id}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <ol className="space-y-3">
+                {incident.events.map((event) => (
+                  <li key={event.id} className="flex gap-3">
+                    <div className="flex flex-col items-center">
+                      <EventIcon event={event} />
+                      <span className="mt-1 h-full w-px bg-dark-600" />
+                    </div>
+                    <div className="min-w-0 pb-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-medium text-gray-200">{event.summary}</span>
+                        <span className="text-[10px] text-gray-600">{formatTime(event.ts)}</span>
+                      </div>
+                      <p className="text-[10px] uppercase tracking-wide text-gray-600">
+                        {event.type} · {event.actor} · seq {event.seq}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
           </div>
         </div>
 
         <div className="s-card">
           <div className="s-card__header">
             <h3 className="s-card__title">Evidence</h3>
-            <span className="s-badge">{incident.evidence.length}</span>
+            <div className="flex flex-wrap items-center gap-1">
+              {(["all", "trace", "log", "metric", "topology"] as EvidenceFilter[]).map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => setEvidenceFilter(kind)}
+                  className={`rounded px-1.5 py-0.5 text-[10px] uppercase ${
+                    evidenceFilter === kind
+                      ? "bg-dark-600 text-gray-100"
+                      : "text-gray-500 hover:text-gray-300"
+                  }`}
+                >
+                  {kind}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="s-card__body space-y-2">
-            {incident.evidence.length === 0 && (
-              <p className="s-empty">No evidence collected yet.</p>
+            {filteredEvidence.length === 0 && (
+              <p className="s-empty">No evidence records for this filter.</p>
             )}
-            {incident.evidence.map((item) => (
-              <EvidenceCard key={item.id} evidence={item} />
+            {filteredEvidence.map((item) => (
+              <EvidenceCard
+                key={item.id}
+                evidence={item}
+                highlighted={highlightedEvidence === item.id}
+              />
             ))}
           </div>
         </div>
       </div>
-
-      {incident.findings.length > 0 && (
-        <div className="s-card">
-          <div className="s-card__header">
-            <h3 className="s-card__title">Candidates</h3>
-            <span className="s-badge">{incident.findings.length}</span>
-          </div>
-          <div className="s-card__body">
-            <div className="s-table-wrap">
-              <table className="s-table">
-                <thead>
-                  <tr>
-                    <th>Partition</th>
-                    <th>Service</th>
-                    <th>Score</th>
-                    <th>Handoff</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {incident.findings.map((finding) => (
-                    <tr key={finding.id}>
-                      <td>{finding.candidate_partition}</td>
-                      <td className="font-mono text-xs">{finding.candidate_service}</td>
-                      <td>{Math.round(finding.score * 100)}%</td>
-                      <td>{finding.handoff_status}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -431,9 +823,21 @@ export default function NightwatchPage() {
   const [partitionFilter, setPartitionFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [reinvestigating, setReinvestigating] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
   const [proposalBusy, setProposalBusy] = useState<string | null>(null);
   const [proposalError, setProposalError] = useState("");
   const [error, setError] = useState("");
+  const [publicUrls, setPublicUrls] = useState<{ doctor?: string; guardian?: string }>({});
+
+  useEffect(() => {
+    api
+      .agentStatus()
+      .then((res) => {
+        if (res.public_urls) setPublicUrls(res.public_urls);
+      })
+      .catch(() => {});
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -496,6 +900,35 @@ export default function NightwatchPage() {
     [incidents]
   );
 
+  const handleReinvestigate = async (incidentId: string) => {
+    setReinvestigating(true);
+    setProposalError("");
+    try {
+      const updated = await api.reinvestigateIncident(incidentId);
+      if (Array.isArray(updated?.alerts)) {
+        setDetail(updated);
+      }
+      await load();
+    } catch (err) {
+      setProposalError(err instanceof Error ? err.message : "Re-investigation failed");
+    } finally {
+      setReinvestigating(false);
+    }
+  };
+
+  const handleInvestigateChat = async (incidentId: string) => {
+    setChatBusy(true);
+    setProposalError("");
+    try {
+      const res = await api.createIncidentChat(incidentId);
+      navigate(`/chat/${res.session_id}`, { state: { autoPrompt: res.prompt } });
+    } catch (err) {
+      setProposalError(err instanceof Error ? err.message : "Could not start Otto chat");
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
   const handoffToSteve = async (
     incident: NightwatchIncidentDetail,
     improvement: NightwatchImprovement
@@ -540,8 +973,8 @@ export default function NightwatchPage() {
             </p>
             <h1 className="s-title">Shadow SRE observer</h1>
             <p className="s-subtitle">
-              Observes alerts, investigates with Doctor, recommends actions, and never mutates
-              infrastructure.
+              Observes alerts, investigates with Doctor & Guardian, builds causal chains, and
+              never mutates infrastructure.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -702,6 +1135,12 @@ export default function NightwatchPage() {
                           {(incident.alert_count ?? 0) === 1 ? "" : "s"} ·{" "}
                           {formatTime(incident.updated_at)}
                         </span>
+                        {incident.root_cause_service && (
+                          <span className="mt-0.5 block truncate font-mono text-[10px] text-violet-300">
+                            → {incident.root_cause_partition ? `${incident.root_cause_partition}/` : ""}
+                            {incident.root_cause_service}
+                          </span>
+                        )}
                         <span className="mt-1 flex flex-wrap gap-1">
                           <span className={`s-status ${severityClass(incident.severity)}`}>
                             {incident.severity}
@@ -726,6 +1165,12 @@ export default function NightwatchPage() {
                   <IncidentDetail
                     incident={detail}
                     proposalBusy={proposalBusy}
+                    reinvestigating={reinvestigating}
+                    chatBusy={chatBusy}
+                    publicUrls={publicUrls}
+                    onReinvestigate={() => void handleReinvestigate(detail.id)}
+                    onInvestigateChat={() => void handleInvestigateChat(detail.id)}
+                    onSelectIncident={(rid) => setSelectedId(rid)}
                     onHandoff={(improvement) => void handoffToSteve(detail, improvement)}
                   />
                 )}
@@ -735,7 +1180,7 @@ export default function NightwatchPage() {
                       <Clock size={22} className="text-gray-600" />
                       <p className="text-sm text-gray-400">Select an incident</p>
                       <p className="text-xs text-gray-600">
-                        The timeline and evidence appear here.
+                        The causal chain, timeline, and evidence appear here.
                       </p>
                     </div>
                   </div>
@@ -798,7 +1243,7 @@ export default function NightwatchPage() {
         <p className="flex items-center gap-2 text-xs text-gray-600">
           <ArrowUpRight size={12} />
           Shadow mode: Nightwatch recommends only. Assist mode, approvals, and actions are
-          intentionally disabled.
+          disabled.
         </p>
       </div>
     </div>

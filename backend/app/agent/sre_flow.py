@@ -38,6 +38,7 @@ from app.agent.guardrails import (
     apply_nightwatch_policy,
     metric_value_requested,
 )
+from app.agent import rca_engine
 from app.agent.reports import (
     ToolExecution,
     build_steve_report,
@@ -45,6 +46,7 @@ from app.agent.reports import (
     build_topology_report,
 )
 from app.agent.specialists import emit_step, run_specialist
+from app.agent import tools as tools_mod
 from app.agent.tools import execute_tool, get_skill
 from app.config import get_runtime, runtime_bool, settings
 from app.llm.client import default_profile, external_profile, fallback_ready
@@ -53,9 +55,8 @@ logger = logging.getLogger(__name__)
 
 EventSink = Callable[[dict], Awaitable[None]]
 
-# The design caps each specialist at 8-10 tools. TelemetryHound keeps the
-# eight highest-signal tools; trace detail covers deep dives while the recent
-# trace call already enriches error status.
+# TelemetryHound keeps high-signal Doctor tools for targeted drill-down after
+# Phase-1 deterministic RCA has already run.
 TELEMETRY_TOOLS = {
     "doctor_metrics_names",
     "doctor_metrics_labels",
@@ -65,16 +66,25 @@ TELEMETRY_TOOLS = {
     "doctor_logql_query",
     "doctor_traces_recent",
     "doctor_trace_detail",
+    "doctor_alerts",
+    "doctor_slos",
+    "doctor_probes",
+    "doctor_services_discover",
+    "doctor_sql_query",
 }
 
 TOPOLOGY_TOOLS = {
     "guardian_overview",
     "guardian_partitions",
     "guardian_partition_detail",
+    "guardian_partition_rollouts",
+    "guardian_partition_history",
     "guardian_intent_activity",
     "guardian_asset_describe",
+    "guardian_pushers",
     "doctor_event_analysis",
     "lb_edge_services",
+    "monofs_search",
 }
 
 STEVE_FLOW_TOOLS = {
@@ -783,6 +793,7 @@ def _synthesis_payload(
     golden_signals: list[GoldenSignalCoverage] | None,
     specialist_briefs: dict[str, str] | None,
     incident_window: tuple[datetime, datetime] | None,
+    correlation_context: dict | None = None,
 ) -> dict:
     """Build a complete but bounded packet for Otto.
 
@@ -805,12 +816,22 @@ def _synthesis_payload(
         else {}
     )
     signals = [item.model_dump() for item in (golden_signals or [])]
+    ctx = correlation_context or {}
     for evidence_limit in (_SYNTHESIS_EVIDENCE_LIMIT, 12, 6, 3):
         payload = {
             "request": message,
             "alerting_partition": partition,
             "incident_window": window,
             "specialist_briefs": briefs,
+            "correlation": {
+                "candidates": (ctx.get("candidates") or [])[:5],
+                "causal_chain": (ctx.get("causal_chain") or [])[:5],
+                "change_correlations": (ctx.get("change_correlations") or [])[:3],
+                "slo_impacts": (ctx.get("slo_impacts") or [])[:4],
+                "alerts": (ctx.get("alerts") or [])[:6],
+            }
+            if ctx
+            else {},
             "topology": _bounded_report_dump(topology, evidence_limit),
             "telemetry": _bounded_report_dump(telemetry, evidence_limit),
             "golden_signals": signals,
@@ -824,6 +845,12 @@ def _synthesis_payload(
         "alerting_partition": partition,
         "incident_window": window,
         "specialist_briefs": briefs,
+        "correlation": {
+            "candidates": (ctx.get("candidates") or [])[:3],
+            "causal_chain": (ctx.get("causal_chain") or [])[:4],
+        }
+        if ctx
+        else {},
         "topology": {
             "partition": topology.partition,
             "health_status": topology.health_status,
@@ -856,6 +883,7 @@ async def _synthesize_verdict(
     golden_signals: list[GoldenSignalCoverage] | None = None,
     specialist_briefs: dict[str, str] | None = None,
     incident_window: tuple[datetime, datetime] | None = None,
+    correlation_context: dict | None = None,
 ) -> IncidentVerdict:
     await emit_step(emit, "outage_otto", task_name, "started")
     fallback = _fallback_verdict(
@@ -864,6 +892,19 @@ async def _synthesize_verdict(
         telemetry=telemetry,
         topology=topology,
     )
+    if correlation_context and correlation_context.get("candidates"):
+        try:
+            fallback.candidates = [
+                RootCauseCandidate(**c) if isinstance(c, dict) else c
+                for c in correlation_context["candidates"][:5]
+            ]
+            top_c = fallback.candidates[0]
+            fallback.root_cause_partition = top_c.partition or fallback.root_cause_partition
+            fallback.root_cause_service = top_c.service or fallback.root_cause_service
+            fallback.confidence = max(fallback.confidence, top_c.confidence)
+            fallback.rationale = top_c.rationale or fallback.rationale
+        except Exception:
+            pass
     report_payload = _synthesis_payload(
         message=message,
         partition=partition,
@@ -872,6 +913,7 @@ async def _synthesize_verdict(
         golden_signals=golden_signals,
         specialist_briefs=specialist_briefs,
         incident_window=incident_window,
+        correlation_context=correlation_context,
     )
     # Synthesis prefers the external provider whenever one is configured
     # (hybrid and external modes); local-only deployments stay local.
@@ -1137,6 +1179,239 @@ def _merge_executions(*groups: list[ToolExecution]) -> list[ToolExecution]:
     return out
 
 
+_DEEP_DRILL_RE = re.compile(
+    r"\b(?:sql|trace_id=|monofs|source code|manifest|yaml|which line|stack ?trace)\b",
+    re.IGNORECASE,
+)
+
+
+class _InteractiveDoctorAdapter:
+    """Read-only adapter over tools._doctor_get for Phase-1 RCA collection."""
+
+    @staticmethod
+    async def _json_get(path: str) -> Any:
+        raw = await tools_mod._doctor_get(path)
+        return json.loads(raw)
+
+    async def alerts(self, partition: str | None = None) -> list[dict]:
+        q = "tenant=default" + (f"&partition={partition}" if partition else "")
+        data = await self._json_get(f"/v1/alerts?{q}")
+        if isinstance(data, list):
+            return data
+        return data.get("alerts") or [] if isinstance(data, dict) else []
+
+    async def slos(self, partition: str) -> list[dict]:
+        data = await self._json_get(f"/v1/slos?tenant=default&partition={partition}")
+        if isinstance(data, list):
+            return data
+        return data.get("slos") or data.get("items") or [] if isinstance(data, dict) else []
+
+    async def probes(self, partition: str | None = None) -> dict:
+        data = await self._json_get("/v1/guardian/probes")
+        return data if isinstance(data, dict) else {"probes": []}
+
+    async def services_discover(self, window: str = "1h") -> dict:
+        data = await self._json_get(f"/v1/services/discover?tenant=default&window={window}")
+        return data if isinstance(data, dict) else {}
+
+    async def metric(self, query: str, at: datetime | None = None) -> dict:
+        from urllib.parse import quote_plus
+
+        q = f"/api/v1/query?tenant=default&query={quote_plus(query)}"
+        if at is not None:
+            q += f"&time={at.timestamp()}"
+        data = await self._json_get(q)
+        return data if isinstance(data, dict) else {}
+
+    async def metric_range(
+        self, query: str, start: datetime, end: datetime, step: str = "60s"
+    ) -> dict:
+        from urllib.parse import quote_plus
+
+        q = (
+            f"/api/v1/query_range?tenant=default&query={quote_plus(query)}"
+            f"&start={start.timestamp()}&end={end.timestamp()}&step={quote_plus(step)}"
+        )
+        data = await self._json_get(q)
+        return data if isinstance(data, dict) else {}
+
+    async def logs(
+        self,
+        partition: str,
+        *,
+        query: str = "error",
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = 50,
+    ) -> dict:
+        from urllib.parse import quote_plus
+
+        params = [f"tenant=default", f"partition={quote_plus(partition)}", f"limit={limit}"]
+        if query:
+            params.append(f"q={quote_plus(query)}")
+        if start:
+            params.append(f"from={quote_plus(start.strftime('%Y-%m-%dT%H:%M:%SZ'))}")
+        if end:
+            params.append(f"to={quote_plus(end.strftime('%Y-%m-%dT%H:%M:%SZ'))}")
+        data = await self._json_get(f"/v1/logs/search?{'&'.join(params)}")
+        return data if isinstance(data, dict) else {}
+
+    async def logql_query_range(
+        self,
+        query: str,
+        start: datetime,
+        end: datetime,
+        *,
+        limit: int = 100,
+        direction: str = "backward",
+    ) -> dict:
+        from urllib.parse import quote_plus
+
+        q = (
+            f"/loki/api/v1/query_range?tenant=default&query={quote_plus(query)}"
+            f"&start={int(start.timestamp() * 1_000_000_000)}"
+            f"&end={int(end.timestamp() * 1_000_000_000)}"
+            f"&limit={limit}&direction={quote_plus(direction)}"
+        )
+        data = await self._json_get(q)
+        return data if isinstance(data, dict) else {}
+
+    async def recent_traces(
+        self,
+        partition: str,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = 10,
+    ) -> dict:
+        from urllib.parse import quote_plus
+
+        params = ["tenant=default", f"partition={quote_plus(partition)}", f"limit={limit}"]
+        if start:
+            params.append(f"from={quote_plus(start.strftime('%Y-%m-%dT%H:%M:%SZ'))}")
+        if end:
+            params.append(f"to={quote_plus(end.strftime('%Y-%m-%dT%H:%M:%SZ'))}")
+        data = await self._json_get(f"/v1/traces/recent?{'&'.join(params)}")
+        return data if isinstance(data, dict) else {}
+
+    async def traceql_search(
+        self,
+        query: str,
+        start: datetime,
+        end: datetime,
+        *,
+        limit: int = 20,
+        spss: int = 5,
+    ) -> dict:
+        from urllib.parse import quote_plus
+
+        q = (
+            f"/api/search?tenant=default&q={quote_plus(query)}"
+            f"&start={int(start.timestamp())}&end={int(end.timestamp())}"
+            f"&limit={limit}&spss={spss}"
+        )
+        data = await self._json_get(q)
+        return data if isinstance(data, dict) else {}
+
+    async def trace_detail(self, trace_id: str) -> dict:
+        data = await self._json_get(f"/v1/traces/{trace_id}?tenant=default")
+        return data if isinstance(data, dict) else {}
+
+    async def guardian_topology(self, partition: str | None = None) -> dict:
+        q = "tenant=default" + (f"&partition={partition}" if partition else "")
+        data = await self._json_get(f"/v1/guardian/topology?{q}")
+        return data if isinstance(data, dict) else {}
+
+    async def guardian_events(self, partition: str, limit: int = 20) -> dict:
+        data = await self._json_get(f"/v1/guardian/events?tenant=default&partition={partition}&limit={limit}")
+        return data if isinstance(data, dict) else {}
+
+
+class _InteractiveGuardianAdapter:
+    """Read-only adapter over tools._guardian_get for Phase-1 RCA collection."""
+
+    @staticmethod
+    async def _json_get(path: str) -> Any:
+        raw = await tools_mod._guardian_get(path)
+        return json.loads(raw)
+
+    async def partition_detail(self, partition: str) -> dict:
+        data = await self._json_get(f"/api/partitions/{partition}")
+        return data if isinstance(data, dict) else {}
+
+    async def rollouts(
+        self, partition: str, *, since: datetime | None = None, limit: int = 10
+    ) -> dict:
+        q = f"?limit={limit}"
+        if since is not None:
+            q += f"&since={since.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        data = await self._json_get(f"/api/partitions/{partition}/rollouts{q}")
+        return data if isinstance(data, dict) else {}
+
+    async def history(self, partition: str, limit: int = 20) -> dict:
+        data = await self._json_get(f"/api/partitions/{partition}/history?limit={limit}")
+        return data if isinstance(data, dict) else {}
+
+    async def topology(self, partition: str) -> dict:
+        data = await self._json_get(f"/api/partitions/{partition}/topology")
+        return data if isinstance(data, dict) else {}
+
+    async def intent_activity(self, partition: str, intent: str) -> dict:
+        data = await self._json_get(f"/api/partitions/{partition}/intents/{intent}/activity")
+        return data if isinstance(data, dict) else {}
+
+
+async def _run_phase1_rca(
+    partition: str,
+    window_start: datetime,
+    window_end: datetime,
+    emit: EventSink | None,
+) -> rca_engine.CorrelationBundle | None:
+    if not partition:
+        return None
+    await emit_step(
+        emit,
+        "rca_correlator",
+        "rca_correlator.collect",
+        "started",
+        summary=f"Correlating metrics, logs, traces, rollouts, probes & SLOs for {partition}",
+    )
+    try:
+        bundle = await rca_engine.run_investigation(
+            partition=partition,
+            alerts=[],
+            guardian=_InteractiveGuardianAdapter(),
+            doctor=_InteractiveDoctorAdapter(),
+            onset=window_start,
+            now=window_end,
+            evidence_prefix="ev-rca",
+            max_parallel=_parallel_query_limit(),
+        )
+        top = bundle.candidates[0] if bundle.candidates else None
+        await emit_step(
+            emit,
+            "rca_correlator",
+            "rca_correlator.correlate",
+            "completed",
+            summary=(
+                f"{len(bundle.evidence)} signals; top={top.partition}/{top.service} ({top.confidence:.0%})"
+                if top
+                else f"{len(bundle.evidence)} signals collected"
+            ),
+        )
+        return bundle
+    except Exception as exc:
+        logger.warning("Phase-1 RCA failed for %s: %s", partition, exc)
+        await emit_step(
+            emit,
+            "rca_correlator",
+            "rca_correlator.correlate",
+            "failed",
+            summary=str(exc),
+        )
+        return None
+
+
 async def _run_diagnostic(
     *,
     message: str,
@@ -1155,102 +1430,145 @@ async def _run_diagnostic(
         f"{_format_window_ts(window_end)}. Scope every log and trace query to "
         "this window; do not scan older history."
     )
-    scoped_message = f"{message}\n\n{window_note}"
-    telemetry_task = run_specialist(
-        agent_id="telemetry_hound",
-        system_prompt=TELEMETRY_PROMPT,
-        allowed=TELEMETRY_TOOLS,
-        user_message=scoped_message,
-        profile=profile,
-        emit=emit,
-        task_name="telemetry_hound.collect",
-        context=context,
-        require_tools=True,
-        metric_value=requests_metric,
-        partition_hint=partition,
+
+    # Phase 1: Deterministic multi-signal RCA first.
+    bundle = await _run_phase1_rca(partition, window_start, window_end, emit)
+
+    try:
+        fast_threshold = float(get_runtime("triage_fast_path_confidence") or 0.85)
+    except (TypeError, ValueError):
+        fast_threshold = 0.85
+    fast_path = bool(
+        bundle is not None
+        and bundle.top_confidence >= fast_threshold
+        and bundle.causal_chain
+        and not _DEEP_DRILL_RE.search(message or "")
     )
-    topology_task = run_specialist(
-        agent_id="topology_auditor",
-        system_prompt=TOPOLOGY_PROMPT,
-        allowed=TOPOLOGY_TOOLS,
-        user_message=scoped_message,
-        profile=profile,
-        emit=emit,
-        task_name="topology_auditor.audit",
-        context=context,
-        require_tools=True,
-        partition_hint=partition,
-    )
-    deterministic_task = None
-    if partition:
-        evidence_semaphore = asyncio.Semaphore(_parallel_query_limit())
-        deterministic_task = asyncio.gather(
-            _collect_tool_evidence(
-                agent_id="telemetry_hound",
-                task_name="telemetry_hound.verify",
-                specs=_triage_telemetry_specs(partition, window_start, window_end),
-                allowed=TELEMETRY_TOOLS,
-                emit=emit,
-                semaphore=evidence_semaphore,
-            ),
-            _collect_tool_evidence(
-                agent_id="topology_auditor",
-                task_name="topology_auditor.verify",
-                specs=_triage_topology_specs(partition),
-                allowed=TOPOLOGY_TOOLS,
-                emit=emit,
-                semaphore=evidence_semaphore,
+
+    specialist_briefs: dict[str, str] = {}
+    telemetry_execs: list[ToolExecution] = []
+    topology_execs: list[ToolExecution] = []
+
+    if fast_path and bundle is not None:
+        specialist_briefs["rca_correlator"] = bundle.brief_text
+        await emit_step(
+            emit,
+            "outage_otto",
+            "outage_otto.await_evidence",
+            "completed",
+            summary=(
+                f"High-confidence Phase-1 correlation ({bundle.top_confidence:.0%}); "
+                "proceeding directly to verdict synthesis"
             ),
         )
-    # Make the ordering explicit in the crew timeline: Otto does not start
-    # synthesizing until every specialist and deterministic query has returned.
-    await emit_step(
-        emit,
-        "outage_otto",
-        "outage_otto.await_evidence",
-        "started",
-        summary="Waiting for TelemetryHound and TopologyAuditor to finish",
-    )
-    if deterministic_task is None:
+    else:
+        # Phase 2: Targeted specialist drill-down informed by Phase 1 brief.
+        brief_section = f"\n\n{bundle.brief_text}" if bundle else ""
+        scoped_message = f"{message}\n\n{window_note}{brief_section}"
+        telemetry_task = run_specialist(
+            agent_id="telemetry_hound",
+            system_prompt=TELEMETRY_PROMPT,
+            allowed=TELEMETRY_TOOLS,
+            user_message=scoped_message,
+            profile=profile,
+            emit=emit,
+            task_name="telemetry_hound.collect",
+            context=context,
+            require_tools=bundle is None,
+            metric_value=requests_metric,
+            partition_hint=partition,
+        )
+        topology_task = run_specialist(
+            agent_id="topology_auditor",
+            system_prompt=TOPOLOGY_PROMPT,
+            allowed=TOPOLOGY_TOOLS,
+            user_message=scoped_message,
+            profile=profile,
+            emit=emit,
+            task_name="topology_auditor.audit",
+            context=context,
+            require_tools=bundle is None,
+            partition_hint=partition,
+        )
+        await emit_step(
+            emit,
+            "outage_otto",
+            "outage_otto.await_evidence",
+            "started",
+            summary="Running targeted specialist drill-down",
+        )
         telemetry_result, topology_result = await asyncio.gather(
             telemetry_task, topology_task
         )
-        deterministic_telemetry: list[ToolExecution] = []
-        deterministic_topology: list[ToolExecution] = []
-    else:
-        (
-            telemetry_result,
-            topology_result,
-            (deterministic_telemetry, deterministic_topology),
-        ) = await asyncio.gather(telemetry_task, topology_task, deterministic_task)
-    telemetry_execs = _merge_executions(
-        telemetry_result.executions, deterministic_telemetry
-    )
-    topology_execs = _merge_executions(
-        topology_result.executions, deterministic_topology
-    )
-    logger.info(
-        "[triage] evidence partition=%s telemetry=%d topology=%d "
-        "specialist_errors=%s/%s",
-        partition,
-        len(telemetry_execs),
-        len(topology_execs),
-        telemetry_result.errors,
-        topology_result.errors,
-    )
-    await emit_step(
-        emit,
-        "outage_otto",
-        "outage_otto.await_evidence",
-        "completed",
-        summary=(
-            f"Evidence complete: TelemetryHound {len(telemetry_execs)} tool calls, "
-            f"TopologyAuditor {len(topology_execs)} tool calls"
-        ),
-    )
+        telemetry_execs = list(telemetry_result.executions)
+        topology_execs = list(topology_result.executions)
+        specialist_briefs = {
+            "telemetry_hound": telemetry_result.text,
+            "topology_auditor": topology_result.text,
+        }
+        if bundle:
+            specialist_briefs["rca_correlator"] = bundle.brief_text
+        await emit_step(
+            emit,
+            "outage_otto",
+            "outage_otto.await_evidence",
+            "completed",
+            summary=(
+                f"Evidence complete: {len(bundle.evidence) if bundle else 0} baseline + "
+                f"{len(telemetry_execs) + len(topology_execs)} drill-down calls"
+            ),
+        )
+
     telemetry = build_telemetry_report(partition, telemetry_execs)
     topology = build_topology_report(partition, topology_execs)
-    golden_signals = analyze_golden_signals(telemetry, topology)
+    if bundle is not None:
+        for ev in bundle.evidence:
+            if ev.kind in {"metric", "log", "trace"}:
+                telemetry.evidence.append(ev)
+                if ev.kind == "metric" and ev.query not in telemetry.metrics_queried:
+                    telemetry.metrics_queried.append(ev.query)
+            else:
+                topology.evidence.append(ev)
+        for anom in bundle.metric_analysis.get("summaries") or []:
+            if anom not in telemetry.anomalous_metrics:
+                telemetry.anomalous_metrics.append(anom)
+        for tmpl in bundle.log_analysis.get("templates") or []:
+            line = f"[{tmpl.get('classification')} {tmpl.get('count')}x] {tmpl.get('sample')}"
+            if line not in telemetry.error_logs:
+                telemetry.error_logs.append(line)
+        for ta in bundle.trace_analyses:
+            for path in ta.get("error_propagation_paths") or []:
+                if path not in telemetry.failing_spans:
+                    telemetry.failing_spans.append(path)
+        if bundle.guardian_analysis:
+            ga = bundle.guardian_analysis
+            if ga.get("health_status") and topology.health_status == "unknown":
+                topology.health_status = str(ga["health_status"])
+            for d in ga.get("drifted_intents") or []:
+                if d not in topology.drifted_intents:
+                    topology.drifted_intents.append(d)
+            for fa in ga.get("failing_assets") or []:
+                if fa not in topology.failing_assets:
+                    topology.failing_assets.append(fa)
+            for fm in ga.get("failure_messages") or []:
+                if fm not in topology.recent_events:
+                    topology.recent_events.append(fm)
+
+    golden_signals = (
+        bundle.golden_signals
+        if bundle and bundle.golden_signals
+        else analyze_golden_signals(telemetry, topology)
+    )
+    correlation_context = (
+        {
+            "candidates": [c.model_dump() for c in bundle.candidates],
+            "causal_chain": [c.model_dump() for c in bundle.causal_chain],
+            "change_correlations": [c.model_dump() for c in bundle.change_correlations],
+            "slo_impacts": [s.model_dump() for s in bundle.slo_impacts],
+        }
+        if bundle
+        else None
+    )
     verdict = await _synthesize_verdict(
         message=message,
         partition=partition,
@@ -1258,12 +1576,30 @@ async def _run_diagnostic(
         topology=topology,
         emit=emit,
         golden_signals=golden_signals,
-        specialist_briefs={
-            "telemetry_hound": telemetry_result.text,
-            "topology_auditor": topology_result.text,
-        },
+        specialist_briefs=specialist_briefs,
         incident_window=(window_start, window_end),
+        correlation_context=correlation_context,
     )
+    if bundle is not None:
+        if not verdict.candidates:
+            verdict.candidates = bundle.candidates
+        else:
+            # Preserve deterministic signal breakdowns on matching candidates
+            by_key = {(c.partition, c.service): c for c in bundle.candidates}
+            for vc in verdict.candidates:
+                matched = by_key.get((vc.partition, vc.service))
+                if matched and not vc.signals:
+                    vc.signals = matched.signals
+                    vc.relation = vc.relation or matched.relation
+        verdict.causal_chain = bundle.causal_chain
+        verdict.correlated_timeline = bundle.correlated_timeline
+        verdict.change_correlations = bundle.change_correlations
+        verdict.slo_impacts = bundle.slo_impacts
+        verdict.evidence = (telemetry.evidence + topology.evidence)[:30]
+        verdict.deep_links = bundle.deep_links
+        verdict.follow_ups = bundle.follow_ups
+        if not verdict.evidence_ids:
+            verdict.evidence_ids = [e.id for e in verdict.evidence if e.id][:12]
     return telemetry, topology, verdict, golden_signals
 
 
@@ -1611,7 +1947,21 @@ async def run_turn(
                 f"\n\nApproval required before `{approval.tool}` runs. "
                 "Review the request in the approval card."
             )
-    await session_mgr.add_message(session_id, "assistant", text, persona="otto")
+    await session_mgr.add_message(
+        session_id,
+        "assistant",
+        text,
+        persona="otto",
+        metadata={"verdict": verdict.model_dump()},
+    )
+    if emit is not None:
+        await emit(
+            {
+                "type": "verdict",
+                "verdict": verdict.model_dump(),
+                "session_id": session_id,
+            }
+        )
     await _emit_text(emit, text, session_id)
     if approval is not None:
         await _announce_approval(emit, approval)

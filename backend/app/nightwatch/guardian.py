@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -108,6 +109,38 @@ class GuardianClient:
             params={"limit": limit},
         )
         return payload if isinstance(payload, dict) else {}
+
+    async def rollouts(
+        self,
+        partition: str,
+        *,
+        since: datetime | None = None,
+        limit: int = 10,
+    ) -> dict:
+        params: dict[str, Any] = {"limit": limit}
+        if since is not None:
+            params["since"] = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+        payload = await self._get_first(
+            [
+                f"/api/m2m/partitions/{partition}/rollouts",
+                f"/api/partitions/{partition}/rollouts",
+            ],
+            params=params,
+        )
+        return payload if isinstance(payload, dict) else {}
+
+    async def intent_activity(self, partition: str, intent: str) -> dict:
+        payload = await self._get_first(
+            [
+                f"/api/m2m/partitions/{partition}/intents/{intent}/activity",
+                f"/api/partitions/{partition}/intents/{intent}/activity",
+            ]
+        )
+        return payload if isinstance(payload, dict) else {}
+
+    async def pushers(self) -> dict | list:
+        payload = await self._get_first(["/api/m2m/pushers", "/api/pushers"])
+        return payload if isinstance(payload, (dict, list)) else {}
 
 
 def enabled_partitions(partitions: list[dict], label: str) -> list[dict]:

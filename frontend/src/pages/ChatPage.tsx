@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useChatStore } from "../stores/chatStore";
 import type { Mode } from "../types";
 import Terminal, { type TerminalHandle } from "../components/terminal/Terminal";
@@ -61,7 +61,9 @@ export default function ChatPage() {
   const [titleDraft, setTitleDraft] = useState("");
   const [view, setView] = useState<"chat" | "split" | "terminal">("chat");
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const triageHandled = useRef(false);
+  const autoPromptHandled = useRef(false);
 
   const prompt = AGENT_PROMPTS[activeAgent] || "$ ";
 
@@ -102,6 +104,22 @@ export default function ChatPage() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentConnected, searchParams]);
+
+  useEffect(() => {
+    const state = location.state as { autoPrompt?: string } | null;
+    if (
+      !state?.autoPrompt ||
+      autoPromptHandled.current ||
+      !agentConnected ||
+      !activeSessionId ||
+      (sessionId && activeSessionId !== sessionId)
+    ) {
+      return;
+    }
+    autoPromptHandled.current = true;
+    sendMessage(state.autoPrompt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentConnected, activeSessionId, sessionId, location.state]);
 
   // In agent mode the conversation is rendered as chat bubbles. The terminal
   // is only mounted in terminal mode, where it streams shell output directly.

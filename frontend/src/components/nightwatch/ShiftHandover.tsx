@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, Moon, ShieldAlert } from "lucide-react";
+import { ArrowRight, MessageSquare, Moon, ShieldAlert } from "lucide-react";
 import { api } from "../../api/client";
 import type { NightwatchBrief, NightwatchOverview } from "../../types/nightwatch";
 
@@ -10,6 +10,7 @@ export default function ShiftHandover() {
   const navigate = useNavigate();
   const [brief, setBrief] = useState<NightwatchBrief | null>(null);
   const [overview, setOverview] = useState<NightwatchOverview | null>(null);
+  const [chatBusy, setChatBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +38,21 @@ export default function ShiftHandover() {
   if (!brief || !brief.available) return null;
 
   const { counts } = brief;
+  const topIncident = brief.incidents?.[0];
+
+  const openInChat = async () => {
+    if (!topIncident) return;
+    setChatBusy(true);
+    try {
+      const res = await api.createIncidentChat(topIncident.id);
+      navigate(`/chat/${res.session_id}`, { state: { autoPrompt: res.prompt } });
+    } catch {
+      navigate("/nightwatch");
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
   if (counts.incidents === 0 && counts.escalated === 0) {
     return (
       <button
@@ -75,6 +91,22 @@ export default function ShiftHandover() {
           <span className="s-badge">recommendations {counts.recommendations}</span>
         </div>
 
+        {topIncident?.root_cause_service && (
+          <div className="rounded-lg border border-dark-600 bg-dark-800/60 px-3 py-2 text-xs">
+            <p className="text-[10px] uppercase tracking-wide text-gray-500">Top finding</p>
+            <p className="mt-0.5 font-mono text-gray-200">
+              {topIncident.root_cause_partition ? `${topIncident.root_cause_partition}/` : ""}
+              {topIncident.root_cause_service}
+              {typeof topIncident.confidence === "number"
+                ? ` (${Math.round(topIncident.confidence * 100)}%)`
+                : ""}
+            </p>
+            {topIncident.summary && (
+              <p className="mt-1 line-clamp-2 text-gray-400">{topIncident.summary}</p>
+            )}
+          </div>
+        )}
+
         <div className="space-y-1.5">
           {brief.notable_events.slice(0, 4).map((event) => (
             <div key={event.id} className="flex items-start gap-2 text-xs text-gray-400">
@@ -87,7 +119,7 @@ export default function ShiftHandover() {
           ))}
         </div>
 
-        <div className="flex items-center gap-2 pt-1">
+        <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="button"
             className="s-btn s-btn-primary"
@@ -96,6 +128,17 @@ export default function ShiftHandover() {
             Open Nightwatch
             <ArrowRight size={14} />
           </button>
+          {topIncident && (
+            <button
+              type="button"
+              className="s-btn s-btn-secondary"
+              disabled={chatBusy}
+              onClick={() => void openInChat()}
+            >
+              <MessageSquare size={14} />
+              {chatBusy ? "Opening…" : "Investigate with Otto"}
+            </button>
+          )}
           <span className="text-xs text-gray-500">
             Shadow mode only — no actions were executed.
           </span>

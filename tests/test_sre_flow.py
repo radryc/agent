@@ -661,19 +661,26 @@ class SynthesisPayloadTest(unittest.TestCase):
 
 
 class EvidenceOrderingTest(unittest.IsolatedAsyncioTestCase):
-    async def test_otto_synthesizes_only_after_all_specialists(self):
+    async def test_otto_synthesizes_after_phase1_and_specialists(self):
         order: list[str] = []
+
+        async def fake_phase1(partition, _ws, _we, _emit):
+            order.append(f"phase1:{partition}")
+            return sre_flow.rca_engine.CorrelationBundle(
+                partition=partition,
+                affected_service=partition,
+                onset=datetime.now(timezone.utc),
+                top_confidence=0.45,
+                brief_text="Phase-1 brief: check logs",
+            )
 
         async def fake_specialist(**kwargs):
             order.append(f"specialist:{kwargs['agent_id']}")
+            self.assertIn("Phase-1 brief", kwargs["user_message"])
             return specialists.SpecialistResult(
                 agent_id=kwargs["agent_id"],
                 text=f"{kwargs['agent_id']} brief",
             )
-
-        async def fake_collect(**kwargs):
-            order.append(f"collect:{kwargs['agent_id']}")
-            return []
 
         async def fake_synthesize(**kwargs):
             order.append("synthesize")
@@ -687,8 +694,8 @@ class EvidenceOrderingTest(unittest.IsolatedAsyncioTestCase):
                 root_cause_service="query",
             )
 
-        with patch.object(sre_flow, "run_specialist", fake_specialist), patch.object(
-            sre_flow, "_collect_tool_evidence", fake_collect
+        with patch.object(sre_flow, "_run_phase1_rca", fake_phase1), patch.object(
+            sre_flow, "run_specialist", fake_specialist
         ), patch.object(sre_flow, "_synthesize_verdict", fake_synthesize):
             await sre_flow._run_diagnostic(
                 message="triage partition=doctor",
@@ -698,15 +705,86 @@ class EvidenceOrderingTest(unittest.IsolatedAsyncioTestCase):
                 context="",
             )
 
+        self.assertEqual(order[0], "phase1:doctor")
         self.assertEqual(order[-1], "synthesize")
         self.assertIn("specialist:telemetry_hound", order)
         self.assertIn("specialist:topology_auditor", order)
-        self.assertIn("collect:telemetry_hound", order)
-        self.assertIn("collect:topology_auditor", order)
-        self.assertLess(
-            max(order.index(name) for name in order if name.startswith("specialist:")),
-            order.index("synthesize"),
+
+    async def test_fast_path_skips_specialists_when_confidence_high(self):
+        async def fake_phase1(partition, _ws, _we, _emit):
+            return sre_flow.rca_engine.CorrelationBundle(
+                partition=partition,
+                affected_service="doctor.query",
+                onset=datetime.now(timezone.utc),
+                top_confidence=0.92,
+                causal_chain=[
+                    sre_flow.rca_engine.CausalStep(
+                        stage="root_cause",
+                        partition=partition,
+                        service="doctor.query",
+                        summary="leaf error",
+                    )
+                ],
+                brief_text="High-confidence brief",
+            )
+
+        specialist_mock = AsyncMock()
+        async def fake_synthesize(**_kwargs):
+            return IncidentVerdict(
+                summary="ok",
+                root_cause_partition="doctor",
+                root_cause_service="doctor.query",
+                confidence=0.92,
+            )
+
+        with patch.object(sre_flow, "_run_phase1_rca", fake_phase1), patch.object(
+            sre_flow, "run_specialist", specialist_mock
+        ), patch.object(sre_flow, "_synthesize_verdict", fake_synthesize):
+            _, _, verdict, _ = await sre_flow._run_diagnostic(
+                message="triage partition=doctor",
+                session_id="s",
+                profile="local",
+                emit=None,
+                context="",
+            )
+        specialist_mock.assert_not_awaited()
+        self.assertTrue(verdict.causal_chain)
+
+
+class SqlGuardAndVerdictEventTest(unittest.IsolatedAsyncioTestCase):
+    async def test_doctor_sql_query_blocks_mutations(self):
+        res = await sre_flow.execute_tool(
+            "doctor_sql_query", {"sql": "DELETE FROM logs"}
         )
+        self.assertIn("only read-only SELECT or WITH", res)
+
+    async def test_triage_emits_verdict_event_and_persists_metadata(self):
+        events: list[dict] = []
+
+        async def emit(payload):
+            events.append(payload)
+
+        verdict = IncidentVerdict(
+            summary="router failing",
+            root_cause_partition="monofs",
+            root_cause_service="router",
+            confidence=0.85,
+            recommended_action="reconcile",
+        )
+        add_msg = AsyncMock()
+        with patch.object(sre_flow, "_history_context", AsyncMock(return_value="")), patch.object(
+            sre_flow.session_mgr, "add_message", add_msg
+        ), patch.object(
+            sre_flow,
+            "_run_diagnostic",
+            AsyncMock(return_value=(TelemetryReport(partition="monofs"), TopologyReport(partition="monofs"), verdict, [])),
+        ), patch.object(sre_flow, "_emit_text", AsyncMock()):
+            await sre_flow.run_turn("triage partition=monofs", "sess-1", emit=emit)
+
+        verdict_events = [e for e in events if e.get("type") == "verdict"]
+        self.assertEqual(len(verdict_events), 1)
+        self.assertEqual(verdict_events[0]["verdict"]["root_cause_service"], "router")
+        self.assertIn("verdict", add_msg.await_args.kwargs["metadata"])
 
 
 class TopologyEventReportTest(unittest.TestCase):

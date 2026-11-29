@@ -36,7 +36,7 @@ _PATTERNS = {
     ),
     "saturation": re.compile(
         r"cpu|memory|usage|utilization|saturation|queue|disk|filesystem|load|oom|"
-        r"inflight|in_flight|backlog",
+        r"inflight|in_flight|backlog|goroutines|working_set|millicores",
         re.I,
     ),
 }
@@ -123,6 +123,7 @@ def analyze_golden_signals(
         GoldenSignalCoverage(
             signal="latency",
             covered=bool(latency_evidence),
+            status="covered_with_data" if latency_evidence else "gap",
             evidence=latency_evidence[:4],
             gap=(
                 ""
@@ -140,6 +141,7 @@ def analyze_golden_signals(
         GoldenSignalCoverage(
             signal="traffic",
             covered=bool(traffic),
+            status="covered_with_data" if traffic else "gap",
             evidence=traffic[:4],
             gap=(
                 ""
@@ -160,6 +162,7 @@ def analyze_golden_signals(
         GoldenSignalCoverage(
             signal="errors",
             covered=bool(error_evidence),
+            status="covered_with_data" if error_evidence else "gap",
             evidence=error_evidence[:4],
             gap=(
                 ""
@@ -177,6 +180,7 @@ def analyze_golden_signals(
         GoldenSignalCoverage(
             signal="saturation",
             covered=bool(saturation),
+            status="covered_with_data" if saturation else "gap",
             evidence=saturation[:4],
             gap=(
                 ""

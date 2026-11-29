@@ -137,6 +137,15 @@ export default function MessageBubble({
   const activePersona: AvatarPersona = persona ?? message.persona ?? "otto";
   const verdictSplit =
     !isUser && !isStreaming ? splitLeadingVerdict(content) : null;
+  const structuredVerdict =
+    !isUser && !isStreaming
+      ? message.metadata?.verdict ?? verdictSplit?.verdict ?? null
+      : null;
+  const narrativeMarkdown = verdictSplit
+    ? verdictSplit.rest
+    : structuredVerdict
+      ? structuredVerdict.otto_response || ""
+      : content;
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(content);
@@ -200,18 +209,24 @@ export default function MessageBubble({
         </div>
 
         <div className="px-4 py-3">
-          {verdictSplit ? (
+          {structuredVerdict ? (
             <div className="space-y-3">
-              <VerdictCard verdict={verdictSplit.verdict} />
-              {verdictSplit.rest && (
-                <div className="md-content text-sm leading-relaxed text-gray-200">
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    components={markdownComponents}
-                  >
-                    {verdictSplit.rest}
-                  </ReactMarkdown>
-                </div>
+              <VerdictCard verdict={structuredVerdict} />
+              {narrativeMarkdown &&
+                narrativeMarkdown.trim() !== (structuredVerdict.summary || "").trim() && (
+                <details className="rounded-lg border border-dark-600/70 bg-dark-900/40 px-3 py-2">
+                  <summary className="cursor-pointer text-[11px] font-medium text-gray-400 hover:text-gray-200">
+                    Detailed SRE notes
+                  </summary>
+                  <div className="md-content mt-2 text-sm leading-relaxed text-gray-200">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={markdownComponents}
+                    >
+                      {narrativeMarkdown}
+                    </ReactMarkdown>
+                  </div>
+                </details>
               )}
             </div>
           ) : (
