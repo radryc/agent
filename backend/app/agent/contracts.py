@@ -6,12 +6,20 @@ background investigator, and the WebSocket event layer from drifting apart.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 EvidenceKind = Literal["metric", "log", "trace", "topology", "code"]
 EvidenceSource = Literal["doctor", "guardian", "monofs"]
+SignalKind = Literal[
+    "trace_leaf",
+    "rollout_change",
+    "topology_probe",
+    "alert_precedence",
+    "log_spike",
+    "metric_shift",
+]
 RecommendedAction = Literal[
     "none",
     "notify",
@@ -28,12 +36,85 @@ RecommendedAction = Literal[
 
 
 class EvidenceRecord(BaseModel):
+    id: str = ""
     kind: EvidenceKind
     source: EvidenceSource
     query: str
     result_summary: str
     raw_hash: str = ""
     empty: bool = False
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class SignalContribution(BaseModel):
+    signal: SignalKind
+    weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    summary: str
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class CausalStep(BaseModel):
+    stage: Literal["change", "root_cause", "propagation", "symptom", "impact"]
+    timestamp: str | None = None
+    partition: str = ""
+    service: str = ""
+    summary: str
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class TimelineItem(BaseModel):
+    ts: str
+    kind: Literal[
+        "rollout",
+        "alert",
+        "metric_shift",
+        "log_spike",
+        "trace_error",
+        "probe_failure",
+        "guardian_event",
+    ]
+    partition: str = ""
+    service: str = ""
+    title: str
+    detail: str = ""
+    severity: str = "info"
+    evidence_id: str = ""
+
+
+class ChangeCorrelation(BaseModel):
+    intent: str
+    revision: str = ""
+    applied_at: str = ""
+    minutes_before_onset: float | None = None
+    assets: list[str] = Field(default_factory=list)
+    health_status: str = ""
+    rollback: bool = False
+    rollback_reason: str = ""
+    summary: str = ""
+
+
+class SLOImpact(BaseModel):
+    slo_id: str
+    name: str = ""
+    service: str = ""
+    status: str = ""
+    objective: float = 0.0
+    current_sli: float | None = None
+    budget_remaining: float | None = None
+    fast_burn: float | None = None
+    slow_burn: float | None = None
+
+
+class DeepLink(BaseModel):
+    label: str
+    product: Literal["doctor", "guardian"]
+    path: str
+
+
+class FollowUpAction(BaseModel):
+    label: str
+    prompt: str
+    persona: Literal["otto", "steve"] = "otto"
 
 
 class ObservabilityGap(BaseModel):
@@ -74,11 +155,14 @@ class RootCauseCandidate(BaseModel):
     score: float = Field(default=0.0, ge=0.0, le=1.0)
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     rationale: str
+    relation: str = ""
+    signals: list[SignalContribution] = Field(default_factory=list)
 
 
 class GoldenSignalCoverage(BaseModel):
     signal: Literal["latency", "traffic", "errors", "saturation"]
     covered: bool
+    status: Literal["covered_with_data", "covered_zero", "gap", "unknown"] = "gap"
     evidence: list[str] = Field(default_factory=list)
     gap: str = ""
     recommended_query: str = ""
@@ -101,6 +185,13 @@ class IncidentVerdict(BaseModel):
     candidates: list[RootCauseCandidate] = Field(default_factory=list)
     improvements: list[ObservabilityGap] = Field(default_factory=list)
     golden_signals: list[GoldenSignalCoverage] = Field(default_factory=list)
+    causal_chain: list[CausalStep] = Field(default_factory=list)
+    correlated_timeline: list[TimelineItem] = Field(default_factory=list)
+    change_correlations: list[ChangeCorrelation] = Field(default_factory=list)
+    slo_impacts: list[SLOImpact] = Field(default_factory=list)
+    evidence: list[EvidenceRecord] = Field(default_factory=list)
+    deep_links: list[DeepLink] = Field(default_factory=list)
+    follow_ups: list[FollowUpAction] = Field(default_factory=list)
     otto_response: str = Field(
         default="",
         description="Final response written in OutageOtto's dry, technical SRE voice.",
@@ -123,7 +214,11 @@ class SteveProposalReport(BaseModel):
 class CrewStepEvent(BaseModel):
     type: Literal["crew_step"] = "crew_step"
     agent_id: Literal[
-        "telemetry_hound", "topology_auditor", "software_steve", "outage_otto"
+        "rca_correlator",
+        "telemetry_hound",
+        "topology_auditor",
+        "software_steve",
+        "outage_otto",
     ]
     agent_name: str
     task_name: str
@@ -132,6 +227,12 @@ class CrewStepEvent(BaseModel):
     tool_args: dict | None = None
     summary: str | None = None
     ts: str
+
+
+class VerdictEvent(BaseModel):
+    type: Literal["verdict"] = "verdict"
+    verdict: IncidentVerdict
+    session_id: str = ""
 
 
 class ApprovalRequestEvent(BaseModel):

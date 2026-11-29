@@ -71,6 +71,7 @@ class NightwatchStore:
         self._session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
         async with self._engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(_migrate_nightwatch_schema_sync)
 
     async def close(self) -> None:
         if self._engine is not None:
@@ -427,6 +428,7 @@ class NightwatchStore:
         result_hash: str = "",
         source: str = "",
         evidence_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> dict:
         row = EvidenceRow(
             id=evidence_id or f"ev-{uuid.uuid4().hex}",
@@ -438,6 +440,7 @@ class NightwatchStore:
             result_summary=result_summary,
             result_hash=result_hash,
             source=source,
+            metadata_json=_canonical(metadata) if metadata else None,
         )
         async with self._session() as db:
             db.add(row)
@@ -454,6 +457,8 @@ class NightwatchStore:
         confidence: float = 0.0,
         rationale: str = "",
         handoff_status: str = "none",
+        relation: str = "",
+        signals: list[dict[str, Any]] | None = None,
     ) -> dict:
         row = FindingRow(
             id=f"find-{uuid.uuid4().hex}",
@@ -463,12 +468,50 @@ class NightwatchStore:
             score=score,
             confidence=confidence,
             rationale=rationale,
+            relation=relation or None,
+            signals_json=_canonical(signals) if signals else None,
             handoff_status=handoff_status,
         )
         async with self._session() as db:
             db.add(row)
             await db.commit()
             return self._finding_dict(row)
+
+    async def replace_findings(
+        self,
+        incident_id: str,
+        findings: list[dict[str, Any]],
+    ) -> None:
+        async with self._session() as db:
+            await db.execute(delete(FindingRow).where(FindingRow.incident_id == incident_id))
+            for f in findings:
+                db.add(
+                    FindingRow(
+                        id=f"find-{uuid.uuid4().hex}",
+                        incident_id=incident_id,
+                        candidate_partition=str(f.get("candidate_partition") or ""),
+                        candidate_service=str(f.get("candidate_service") or ""),
+                        score=float(f.get("score") or 0.0),
+                        confidence=float(f.get("confidence") or 0.0),
+                        rationale=str(f.get("rationale") or ""),
+                        relation=str(f.get("relation") or "") or None,
+                        signals_json=_canonical(f.get("signals")) if f.get("signals") else None,
+                        handoff_status=str(f.get("handoff_status") or "none"),
+                    )
+                )
+            await db.commit()
+
+    async def link_related_incidents(self, incident_id: str, related_ids: list[str]) -> list[str]:
+        cleaned = [str(rid) for rid in related_ids if rid and str(rid) != incident_id]
+        async with self._session() as db:
+            row = await db.get(IncidentRow, incident_id)
+            if row is None:
+                return []
+            existing = _loads(row.related_incident_ids_json, [])
+            merged = list(dict.fromkeys([*existing, *cleaned]))[:12]
+            row.related_incident_ids_json = _canonical(merged)
+            await db.commit()
+            return merged
 
     # ------------------------------------------------------------------
     # Improvement proposals
@@ -695,6 +738,16 @@ class NightwatchStore:
             "recommended_action": row.recommended_action,
             "recommendation_target": row.recommendation_target,
             "investigation_error": row.investigation_error,
+            "rationale": row.rationale or "",
+            "falsification": row.falsification or "",
+            "causal_chain": _loads(row.causal_chain_json, []),
+            "correlated_timeline": _loads(row.timeline_json, []),
+            "change_correlations": _loads(row.change_correlation_json, []),
+            "slo_impacts": _loads(row.slo_impacts_json, []),
+            "golden_signals": _loads(row.golden_signals_json, []),
+            "evidence_ids": _loads(row.evidence_ids_json, []),
+            "deep_links": _loads(row.deep_links_json, []),
+            "related_incident_ids": _loads(row.related_incident_ids_json, []),
         }
 
     @staticmethod
@@ -739,6 +792,7 @@ class NightwatchStore:
             "result_summary": row.result_summary,
             "result_hash": row.result_hash,
             "source": row.source,
+            "metadata": _loads(row.metadata_json, {}),
             "created_at": _iso(row.created_at),
         }
 
@@ -752,9 +806,55 @@ class NightwatchStore:
             "score": row.score,
             "confidence": row.confidence,
             "rationale": row.rationale,
+            "relation": row.relation or "",
+            "signals": _loads(row.signals_json, []),
             "handoff_status": row.handoff_status,
             "created_at": _iso(row.created_at),
         }
+
+    @staticmethod
+    def _improvement_dict(row: ImprovementRow) -> dict:
+        return {
+            "id": row.id,
+            "incident_id": row.incident_id,
+            "title": row.title,
+            "category": row.category,
+            "rationale": row.rationale,
+            "proposed_change": row.proposed_change,
+            "target": row.target,
+            "confidence": row.confidence,
+            "status": row.status,
+            "session_id": row.session_id,
+            "created_at": _iso(row.created_at),
+            "updated_at": _iso(row.updated_at),
+        }
+
+
+def _migrate_nightwatch_schema_sync(conn) -> None:
+    """Idempotently add new RCA columns to pre-existing Nightwatch SQLite DBs."""
+    migrations = (
+        ("incidents", "rationale", "ALTER TABLE incidents ADD COLUMN rationale TEXT"),
+        ("incidents", "falsification", "ALTER TABLE incidents ADD COLUMN falsification TEXT"),
+        ("incidents", "causal_chain_json", "ALTER TABLE incidents ADD COLUMN causal_chain_json TEXT"),
+        ("incidents", "timeline_json", "ALTER TABLE incidents ADD COLUMN timeline_json TEXT"),
+        ("incidents", "change_correlation_json", "ALTER TABLE incidents ADD COLUMN change_correlation_json TEXT"),
+        ("incidents", "slo_impacts_json", "ALTER TABLE incidents ADD COLUMN slo_impacts_json TEXT"),
+        ("incidents", "golden_signals_json", "ALTER TABLE incidents ADD COLUMN golden_signals_json TEXT"),
+        ("incidents", "evidence_ids_json", "ALTER TABLE incidents ADD COLUMN evidence_ids_json TEXT"),
+        ("incidents", "deep_links_json", "ALTER TABLE incidents ADD COLUMN deep_links_json TEXT"),
+        ("incidents", "related_incident_ids_json", "ALTER TABLE incidents ADD COLUMN related_incident_ids_json TEXT"),
+        ("evidence", "metadata_json", "ALTER TABLE evidence ADD COLUMN metadata_json TEXT"),
+        ("findings", "relation", "ALTER TABLE findings ADD COLUMN relation VARCHAR"),
+        ("findings", "signals_json", "ALTER TABLE findings ADD COLUMN signals_json TEXT"),
+    )
+    for table, column, ddl in migrations:
+        try:
+            rows = conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+            existing = {row[1] for row in rows}
+            if column not in existing:
+                conn.exec_driver_sql(ddl)
+        except Exception:  # pragma: no cover - defensive
+            pass
 
     @staticmethod
     def _improvement_dict(row: ImprovementRow) -> dict:

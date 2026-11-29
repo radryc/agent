@@ -14,6 +14,8 @@ export default function ContextRail() {
   const {
     activeSessionId,
     sessions,
+    messages,
+    pendingVerdict,
     activePersona,
     mode,
     cwd,
@@ -23,6 +25,12 @@ export default function ContextRail() {
     pendingApprovals,
   } = useChatStore();
   const session = sessions.find((item) => item.id === activeSessionId);
+  const latestVerdict =
+    pendingVerdict ??
+    [...messages]
+      .reverse()
+      .find((m) => m.metadata?.verdict)?.metadata?.verdict ??
+    null;
 
   return (
     <aside className="hidden w-64 shrink-0 flex-col border-l border-dark-600 bg-dark-800/70 xl:flex">
@@ -90,6 +98,42 @@ export default function ContextRail() {
             </div>
           )}
         </div>
+
+        {latestVerdict && (
+          <div>
+            <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">
+              Active diagnosis
+            </div>
+            <div className="space-y-1.5 rounded border border-dark-600 bg-dark-900/60 px-2.5 py-2 text-[11px]">
+              <div className="truncate font-mono text-gray-200">
+                {latestVerdict.root_cause_partition
+                  ? `${latestVerdict.root_cause_partition}/`
+                  : ""}
+                {latestVerdict.root_cause_service || "undetermined"}
+              </div>
+              <div className="flex items-center justify-between text-[10px] text-gray-400">
+                <span>Action: {latestVerdict.recommended_action || "none"}</span>
+                <span>{Math.round((latestVerdict.confidence ?? 0) * 100)}%</span>
+              </div>
+              {!!latestVerdict.golden_signals?.length && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {latestVerdict.golden_signals.map((gs) => (
+                    <span
+                      key={gs.signal}
+                      className={`rounded px-1.5 py-0.5 text-[9px] uppercase ${
+                        gs.covered
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "bg-amber-500/15 text-amber-300"
+                      }`}
+                    >
+                      {gs.signal.slice(0, 3)}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         <div>
           <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">

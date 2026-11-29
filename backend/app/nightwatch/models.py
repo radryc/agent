@@ -46,6 +46,16 @@ class IncidentRow(Base):
     recommended_action: Mapped[str | None] = mapped_column(String, nullable=True)
     recommendation_target: Mapped[str | None] = mapped_column(String, nullable=True)
     investigation_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    falsification: Mapped[str | None] = mapped_column(Text, nullable=True)
+    causal_chain_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    timeline_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    change_correlation_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    slo_impacts_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    golden_signals_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_ids_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deep_links_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    related_incident_ids_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class IncidentAlertRow(Base):
@@ -91,6 +101,7 @@ class EvidenceRow(Base):
     result_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
     result_hash: Mapped[str] = mapped_column(String, default="", nullable=False)
     source: Mapped[str] = mapped_column(String, default="", nullable=False)
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 
@@ -104,6 +115,8 @@ class FindingRow(Base):
     score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     rationale: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    relation: Mapped[str | None] = mapped_column(String, nullable=True)
+    signals_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     handoff_status: Mapped[str] = mapped_column(String, default="none", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 

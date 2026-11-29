@@ -431,6 +431,51 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
         incidents = await self.store.list_incidents(partition="div-a-orders")
         self.assertEqual(len(incidents), 1)
 
+    async def test_related_incidents_are_linked_across_partitions(self):
+        inc_a = await self.store.create_incident(
+            partition="orders",
+            correlation_key="orders/api",
+            title="HighErrorRate · orders",
+            severity="critical",
+        )
+        inc_b = await self.store.create_incident(
+            partition="checkout",
+            correlation_key="checkout/api",
+            title="HighErrorRate · checkout",
+            severity="critical",
+        )
+        await self.store.update_incident(
+            inc_a["id"],
+            root_cause_partition="billing",
+            root_cause_service="billing.api",
+        )
+        worker = NightwatchWorker(
+            self.store,
+            FakeGuardian([]),
+            FakeDoctor([]),
+            FakeInvestigator(
+                InvestigationResult(
+                    summary="billing down",
+                    root_cause_partition="billing",
+                    root_cause_service="billing.api",
+                    confidence=0.85,
+                    recommended_action="handoff",
+                    recommendation_target="billing.api",
+                    rationale="trace leaf in billing",
+                    cross_partition=True,
+                )
+            ),
+        )
+        await worker._correlate_related_incidents(
+            inc_b["id"],
+            await self.store.get_incident(inc_b["id"]),
+            worker.investigator.result,
+        )
+        detail_b = await self.store.get_incident(inc_b["id"])
+        detail_a = await self.store.get_incident(inc_a["id"])
+        self.assertIn(inc_a["id"], detail_b["related_incident_ids"])
+        self.assertIn(inc_b["id"], detail_a["related_incident_ids"])
+
 
 class ProxyTest(unittest.TestCase):
     def setUp(self):
@@ -527,6 +572,36 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         body = response.json()
         self.assertEqual(body["root_cause_service"], "checkout")
         self.assertEqual(body["recommended_action"], "rollback")
+
+    async def test_reinvestigate_endpoint_updates_incident(self):
+        class FakeInvestigator:
+            async def investigate(self, incident, alerts, *, evidence_prefix="ev"):
+                return InvestigationResult(
+                    summary="re-checked root cause",
+                    root_cause_partition="p",
+                    root_cause_service="p.api",
+                    confidence=0.9,
+                    recommended_action="reconcile",
+                    recommendation_target="p.api",
+                    rationale="drifted intent",
+                    cross_partition=False,
+                    falsification="intent reconciles cleanly",
+                )
+
+        await self.store.upsert_assignment("p", True)
+        inc = await self.store.create_incident(
+            partition="p",
+            correlation_key="p/api",
+            title="Drifted",
+            severity="warning",
+        )
+        configure(self.store, FakeInvestigator())
+        resp = self.client.post(f"/v1/incidents/{inc['id']}/reinvestigate")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["summary"], "re-checked root cause")
+        self.assertEqual(data["rationale"], "drifted intent")
+        self.assertEqual(data["falsification"], "intent reconciles cleanly")
 
 
 if __name__ == "__main__":

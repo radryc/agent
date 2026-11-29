@@ -123,6 +123,11 @@ class Settings(BaseSettings):
     triage_preroll_minutes: int = 5
     triage_max_window_minutes: int = 120
     triage_max_parallel_queries: int = 3
+    triage_fast_path_confidence: float = 0.85
+
+    # Optional browser-facing base URLs for deep links in VerdictCard and Nightwatch.
+    doctor_public_url: str = ""
+    guardian_public_url: str = ""
 
     # MonoFS writable workspace (used by Steve to edit/commit/push code).
     # MONOFS_OVERLAY_DIR is the same variable monofs-client uses to place
@@ -332,6 +337,9 @@ def get_all_runtime_settings() -> dict:
         "triage_preroll_minutes": settings.triage_preroll_minutes,
         "triage_max_window_minutes": settings.triage_max_window_minutes,
         "triage_max_parallel_queries": settings.triage_max_parallel_queries,
+        "triage_fast_path_confidence": settings.triage_fast_path_confidence,
+        "doctor_public_url": settings.doctor_public_url,
+        "guardian_public_url": settings.guardian_public_url,
         "monofs_router": settings.monofs_router,
         "monofs_mount": settings.monofs_mount,
         "monofs_overlay": settings.monofs_overlay,

@@ -1,9 +1,156 @@
+export interface SignalContribution {
+  signal:
+    | "trace_leaf"
+    | "rollout_change"
+    | "topology_probe"
+    | "alert_precedence"
+    | "log_spike"
+    | "metric_shift";
+  weight: number;
+  summary: string;
+  evidence_ids?: string[];
+}
+
+export interface VerdictCandidate {
+  partition?: string;
+  service?: string;
+  score?: number;
+  confidence?: number;
+  rationale?: string;
+  relation?: string;
+  signals?: SignalContribution[];
+}
+
+export interface VerdictImprovement {
+  title?: string;
+  category?: string;
+  rationale?: string;
+  proposed_change?: string;
+  target?: string;
+  confidence?: number;
+}
+
+export interface CausalStep {
+  stage: "change" | "root_cause" | "propagation" | "symptom" | "impact";
+  timestamp?: string | null;
+  partition?: string;
+  service?: string;
+  summary: string;
+  evidence_ids?: string[];
+}
+
+export interface TimelineItem {
+  ts: string;
+  kind:
+    | "rollout"
+    | "alert"
+    | "metric_shift"
+    | "log_spike"
+    | "trace_error"
+    | "probe_failure"
+    | "guardian_event";
+  partition?: string;
+  service?: string;
+  title: string;
+  detail?: string;
+  severity?: string;
+  evidence_id?: string;
+}
+
+export interface ChangeCorrelation {
+  intent: string;
+  revision?: string;
+  applied_at?: string;
+  minutes_before_onset?: number | null;
+  assets?: string[];
+  health_status?: string;
+  rollback?: boolean;
+  rollback_reason?: string;
+  summary?: string;
+}
+
+export interface SLOImpact {
+  slo_id: string;
+  name?: string;
+  service?: string;
+  status?: string;
+  objective?: number;
+  current_sli?: number | null;
+  budget_remaining?: number | null;
+  fast_burn?: number | null;
+  slow_burn?: number | null;
+}
+
+export interface EvidenceRecord {
+  id?: string;
+  kind: string;
+  source: string;
+  query: string;
+  result_summary: string;
+  raw_hash?: string;
+  empty?: boolean;
+  metadata?: Record<string, unknown>;
+}
+
+export interface GoldenSignalCoverage {
+  signal: "latency" | "traffic" | "errors" | "saturation";
+  covered: boolean;
+  status?: "covered_with_data" | "covered_zero" | "gap" | "unknown";
+  evidence?: string[];
+  gap?: string;
+  recommended_query?: string;
+}
+
+export interface DeepLink {
+  label: string;
+  product: "doctor" | "guardian";
+  path: string;
+}
+
+export interface FollowUpAction {
+  label: string;
+  prompt: string;
+  persona?: PersonaId;
+}
+
+export interface Verdict {
+  summary?: string;
+  root_cause_partition?: string;
+  root_cause_service?: string;
+  confidence?: number;
+  cross_partition?: boolean;
+  escalate?: boolean;
+  escalation_target?: string;
+  escalation_reason?: string;
+  recommended_action?: string;
+  recommendation_target?: string;
+  rationale?: string;
+  falsification?: string;
+  evidence_ids?: string[];
+  candidates?: VerdictCandidate[];
+  improvements?: VerdictImprovement[];
+  golden_signals?: GoldenSignalCoverage[];
+  causal_chain?: CausalStep[];
+  correlated_timeline?: TimelineItem[];
+  change_correlations?: ChangeCorrelation[];
+  slo_impacts?: SLOImpact[];
+  evidence?: EvidenceRecord[];
+  deep_links?: DeepLink[];
+  follow_ups?: FollowUpAction[];
+  otto_response?: string;
+}
+
+export interface MessageMetadata {
+  verdict?: Verdict;
+}
+
 export interface Message {
   id: string;
   session_id: string;
   role: "user" | "assistant" | "system";
   content: string;
   persona?: PersonaId | null;
+  metadata?: MessageMetadata | null;
   created_at: string;
 }
 
@@ -32,6 +179,7 @@ export type PersonaId = "otto" | "steve";
 export type PersonaType = "auto" | PersonaId;
 
 export type CrewAgentId =
+  | "rca_correlator"
   | "telemetry_hound"
   | "topology_auditor"
   | "software_steve"
@@ -70,6 +218,7 @@ export interface WSIncoming {
     | "session"
     | "persona"
     | "pong"
+    | "verdict"
     | "crew_step"
     | "approval_required"
     | "exec_output"
@@ -83,6 +232,7 @@ export interface WSIncoming {
     | "terminal_error";
   data?: string;
   session_id?: string;
+  verdict?: Verdict;
   exit_code?: number;
   cwd?: string;
   cols?: number;

@@ -35,6 +35,7 @@ class MessageRow(Base):
     role = Column(String, nullable=False)
     content = Column(Text, nullable=False)
     persona = Column(String, nullable=True)
+    metadata_json = Column(Text, nullable=True)
     position = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -63,10 +64,11 @@ _session_factory = None
 
 
 def _migrate_schema_sync(conn) -> None:
-    """Add persona columns to pre-existing SQLite databases (create_all won't)."""
+    """Add persona and metadata columns to pre-existing SQLite databases (create_all won't)."""
     migrations = (
         ("sessions", "active_persona", "ALTER TABLE sessions ADD COLUMN active_persona VARCHAR"),
         ("messages", "persona", "ALTER TABLE messages ADD COLUMN persona VARCHAR"),
+        ("messages", "metadata_json", "ALTER TABLE messages ADD COLUMN metadata_json TEXT"),
     )
     for table, column, ddl in migrations:
         try:
@@ -140,6 +142,18 @@ async def list_sessions() -> list[dict]:
         ]
 
 
+def _parse_metadata(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    try:
+        import json
+
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except (TypeError, ValueError):
+        return None
+
+
 async def get_session(session_id: str) -> dict | None:
     async with _get_session() as db:
         row = await db.get(SessionRow, session_id)
@@ -157,6 +171,7 @@ async def get_session(session_id: str) -> dict | None:
                 "role": m.role,
                 "content": m.content,
                 "persona": m.persona,
+                "metadata": _parse_metadata(getattr(m, "metadata_json", None)),
                 "created_at": m.created_at,
             }
             for m in msg_result.scalars().all()
@@ -220,9 +235,13 @@ async def add_message(
     role: str,
     content: str,
     persona: str | None = None,
+    metadata: dict | None = None,
 ) -> dict:
+    import json
+
     msg_id = str(uuid.uuid4())
     now = datetime.utcnow()
+    meta_raw = json.dumps(metadata, default=str) if isinstance(metadata, dict) else None
     async with _get_session() as db:
         count_result = await db.execute(
             select(MessageRow).where(MessageRow.session_id == session_id)
@@ -235,6 +254,7 @@ async def add_message(
                 role=role,
                 content=content,
                 persona=persona,
+                metadata_json=meta_raw,
                 position=position,
                 created_at=now,
             )
@@ -249,6 +269,7 @@ async def add_message(
         "role": role,
         "content": content,
         "persona": persona,
+        "metadata": metadata,
         "created_at": now,
     }
 

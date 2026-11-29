@@ -218,6 +218,7 @@ export const api = {
         role: string;
         content: string;
         persona?: string | null;
+        metadata?: Record<string, unknown> | null;
         created_at: string;
       }>;
     }>(`/api/sessions/${id}`),
@@ -299,6 +300,10 @@ export const api = {
       auto_switch_enabled: boolean;
       auto_push_enabled: boolean;
       agent_flow_enabled: boolean;
+      public_urls?: {
+        doctor?: string;
+        guardian?: string;
+      };
       agents: Array<{
         id: string;
         name: string;
@@ -336,6 +341,18 @@ export const api = {
 
   nightwatchIncident: (id: string) =>
     request<NightwatchIncidentDetail>(`/api/nightwatch/incidents/${encodeURIComponent(id)}`),
+
+  reinvestigateIncident: (id: string) =>
+    request<NightwatchIncidentDetail>(
+      `/api/nightwatch/incidents/${encodeURIComponent(id)}/reinvestigate`,
+      { method: "POST" }
+    ),
+
+  createIncidentChat: (id: string) =>
+    request<{ session_id: string; title: string; prompt: string }>(
+      `/api/nightwatch/incidents/${encodeURIComponent(id)}/chat`,
+      { method: "POST" }
+    ),
 
   nightwatchActivity: (params?: { since?: string; partition?: string; limit?: number }) => {
     const search = new URLSearchParams();

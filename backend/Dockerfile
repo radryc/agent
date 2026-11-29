@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 ARG MONOFS_CLIENT_IMAGE=monofs-client:latest
 FROM ${MONOFS_CLIENT_IMAGE} AS monofs-client-stage
 
@@ -59,6 +60,7 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
 COPY app/ ./app/
+COPY --from=prefetcher python/prefetcher ./prefetcher
 
 # FUSE mountpoint for the MonoFS workspace. It must exist and be owned by the
 # non-root container user, otherwise monofs-client cannot mount into it.

@@ -249,6 +249,20 @@ async def _doctor_get(path: str, *, timeout: httpx.Timeout | None = None) -> str
         return r.text
 
 
+async def _doctor_post(path: str, json_body: dict, *, timeout: httpx.Timeout | None = None) -> str:
+    url = f"{DOCTOR_QUERY_URL.rstrip('/')}/{path.lstrip('/')}"
+    headers = await oidc.auth_headers()
+    async with httpx.AsyncClient(
+        timeout=timeout or DOCTOR_TIMEOUT,
+        headers=headers,
+        **httpx_client_kwargs(),
+    ) as client:
+        r = await client.post(url, json=json_body)
+        if r.is_error:
+            raise DoctorQueryError(_doctor_error_detail(r))
+        return r.text
+
+
 async def _run_subprocess(
     args: list[str],
     timeout: float = 10.0,
@@ -852,11 +866,13 @@ _VIEW_ROUTES: dict[str, dict] = {
             "/": ("On-call workspace", [("doctor_event_analysis", {"limit": 40})]),
             "/dashboards": ("Dashboards", [("doctor_metrics_names", {"limit": 40})]),
             "/services": ("APM Services", [
-                ("doctor_logs_services", {}),
+                ("doctor_services_discover", {"window": "1h"}),
                 ("doctor_traces_recent", {"limit": 5}),
             ]),
             "/federation": ("Federation catalog", [("guardian_overview", {})]),
-            "/alerts": ("Alerts", [("doctor_guardian_events", {"limit": 20})]),
+            "/alerts": ("Alerts", [("doctor_alerts", {})]),
+            "/slos": ("SLOs", [("doctor_slos", {})]),
+            "/incidents": ("Incidents", [("doctor_alerts", {"status": "firing"}), ("doctor_event_analysis", {"limit": 40})]),
             "/rules": ("Recording Rules", [("doctor_metrics_names", {"limit": 40})]),
             "/traces": ("Traces", [("doctor_traces_recent", {"limit": 10})]),
             "/logs": ("Logs", [
@@ -865,11 +881,12 @@ _VIEW_ROUTES: dict[str, dict] = {
             ]),
             "/metrics": ("Metrics", [("doctor_metrics_names", {"limit": 40})]),
             "/fleet": ("Fleet", [("guardian_overview", {})]),
-            "/probes": ("Synthetics", [("guardian_overview", {})]),
+            "/probes": ("Synthetics", [("doctor_probes", {})]),
         },
         "followups": [
-            "doctor_logs_search", "doctor_metrics_names",
-            "doctor_metrics_query", "doctor_traces_recent",
+            "doctor_alerts", "doctor_slos", "doctor_probes",
+            "doctor_services_discover", "doctor_logs_search",
+            "doctor_metrics_names", "doctor_metrics_query", "doctor_traces_recent",
         ],
     },
     "guardian": {
@@ -1450,6 +1467,87 @@ register(Skill(
     },
     status_prefix="Querying intent activity",
     handler=_tool_guardian_intent_activity,
+))
+
+# ---------------------------------------------------------------------------
+
+async def _tool_guardian_partition_rollouts(args: dict) -> str:
+    partition = str(args.get("partition", "")).strip()
+    if not partition:
+        return "Error: partition name is required"
+    since = str(args.get("since", "")).strip()
+    limit = _to_int(args.get("limit"), default=10, minimum=1, maximum=50)
+    params = [f"limit={limit}"]
+    if since:
+        params.append(f"since={quote_plus(since)}")
+    try:
+        data = await _guardian_get(f"/api/partitions/{partition}/rollouts?{'&'.join(params)}")
+        return _truncate(data, 16000)
+    except Exception as e:
+        logger.warning("guardian_partition_rollouts(%s) failed: %s", partition, e)
+        return f"Guardian rollouts for '{partition}' failed: {e}"
+
+
+register(Skill(
+    name="guardian_partition_rollouts", category="guardian",
+    description="Get recent deployment rollouts for a Guardian partition (revisions, appliedAt timestamps, changed asset versions, health status, rollback reasons). Use to correlate incidents with recent deployments.",
+    parameters={
+        "partition": "Partition name",
+        "since": "Optional RFC3339 lower bound",
+        "limit": "Max rollouts per intent (default 10)",
+    },
+    status_prefix="Querying Guardian rollouts",
+    handler=_tool_guardian_partition_rollouts,
+))
+
+# ---------------------------------------------------------------------------
+
+async def _tool_guardian_partition_history(args: dict) -> str:
+    partition = str(args.get("partition", "")).strip()
+    if not partition:
+        return "Error: partition name is required"
+    since = str(args.get("since", "")).strip()
+    limit = _to_int(args.get("limit"), default=20, minimum=1, maximum=100)
+    params = [f"limit={limit}"]
+    if since:
+        params.append(f"since={quote_plus(since)}")
+    try:
+        data = await _guardian_get(f"/api/partitions/{partition}/history?{'&'.join(params)}")
+        return _truncate(data, 16000)
+    except Exception as e:
+        logger.warning("guardian_partition_history(%s) failed: %s", partition, e)
+        return f"Guardian history for '{partition}' failed: {e}"
+
+
+register(Skill(
+    name="guardian_partition_history", category="guardian",
+    description="Get Guardian deployment and event history for a partition.",
+    parameters={
+        "partition": "Partition name",
+        "since": "Optional RFC3339 lower bound",
+        "limit": "Max items per intent (default 20)",
+    },
+    status_prefix="Querying Guardian history",
+    handler=_tool_guardian_partition_history,
+))
+
+# ---------------------------------------------------------------------------
+
+async def _tool_guardian_pushers(_args: dict) -> str:
+    try:
+        data = await _guardian_get("/api/pushers")
+        return _truncate(data, 16000)
+    except Exception as e:
+        logger.warning("guardian_pushers failed: %s", e)
+        return f"Guardian pushers query failed: {e}"
+
+
+register(Skill(
+    name="guardian_pushers", category="guardian",
+    description="List Guardian pushers and their connectivity, heartbeat, and status.",
+    parameters={},
+    status_prefix="Querying Guardian pushers",
+    handler=_tool_guardian_pushers,
 ))
 
 # ---------------------------------------------------------------------------
@@ -2672,11 +2770,38 @@ register(Skill(
 # ---------------------------------------------------------------------------
 
 async def _tool_doctor_trace_detail(args: dict) -> str:
-    trace_id = args.get("trace_id", "")
+    trace_id = str(args.get("trace_id", "")).strip()
     if not trace_id:
         return "Error: trace_id is required"
+    summarize_tree = _to_bool(args.get("summarize_tree"), default=True)
     try:
         data = await _doctor_get(f"/v1/traces/{trace_id}?tenant=default")
+        if summarize_tree:
+            try:
+                payload = json.loads(data)
+            except (TypeError, ValueError):
+                payload = None
+            if isinstance(payload, dict) and isinstance(payload.get("spans"), list):
+                from app.agent.rca_engine import analyze_trace_tree
+
+                tree = analyze_trace_tree(payload)
+                compact_spans = [
+                    {
+                        "span_id": s.get("span_id") or s.get("spanID"),
+                        "parent_span_id": s.get("parent_span_id") or s.get("parentSpanID"),
+                        "service": s.get("service"),
+                        "partition": s.get("partition"),
+                        "name": s.get("name"),
+                        "status_code": s.get("status_code"),
+                        "status_message": s.get("status_message"),
+                    }
+                    for s in (payload.get("spans") or [])[:25]
+                    if isinstance(s, dict)
+                ]
+                return _truncate(
+                    json.dumps({**tree, "spans_preview": compact_spans}, indent=2),
+                    16000,
+                )
         return _truncate(data)
     except Exception as e:
         logger.warning("doctor_trace_detail(%s) failed: %s", trace_id, e)
@@ -2684,8 +2809,11 @@ async def _tool_doctor_trace_detail(args: dict) -> str:
 
 register(Skill(
     name="doctor_trace_detail", category="doctor",
-    description="Get the full trace by ID — all spans with timings, status codes, attributes. Use after doctor_traces_recent to drill into a specific trace.",
-    parameters={"trace_id": "Trace ID from doctor_traces_recent or error logs"},
+    description="Get the full trace by ID with reconstructed span tree, leaf error spans, propagation paths, and slow spans. Use after doctor_traces_recent or error logs.",
+    parameters={
+        "trace_id": "Trace ID from doctor_traces_recent or error logs",
+        "summarize_tree": "Return structured span tree + leaf error analysis (default true)",
+    },
     status_prefix="Querying trace detail",
     handler=_tool_doctor_trace_detail,
 ))
@@ -2751,6 +2879,243 @@ register(Skill(
     },
     status_prefix="Analyzing Doctor Guardian events",
     handler=_tool_doctor_event_analysis,
+))
+
+# ---------------------------------------------------------------------------
+
+async def _tool_doctor_alerts(args: dict) -> str:
+    partition = str(args.get("partition", "")).strip()
+    status_filter = str(args.get("status", "")).strip().lower()
+    params = ["tenant=default"]
+    if partition:
+        params.append(f"partition={quote_plus(partition)}")
+    try:
+        raw = await _doctor_get(f"/v1/alerts?{'&'.join(params)}")
+        payload = json.loads(raw)
+    except Exception as e:
+        logger.warning("doctor_alerts failed: %s", e)
+        return f"Doctor alerts query failed: {e}"
+    alerts = payload if isinstance(payload, list) else (payload.get("alerts") or [] if isinstance(payload, dict) else [])
+    if status_filter:
+        alerts = [a for a in alerts if isinstance(a, dict) and str(a.get("status") or "").lower() == status_filter]
+    compact = []
+    for a in alerts[:50]:
+        if not isinstance(a, dict):
+            continue
+        labels = a.get("labels") or {}
+        compact.append({
+            "alertname": a.get("alertname") or labels.get("alertname"),
+            "partition": a.get("partition") or labels.get("partition"),
+            "service": a.get("service") or labels.get("service") or labels.get("guardian_asset"),
+            "severity": a.get("severity") or labels.get("severity"),
+            "status": a.get("status"),
+            "starts_at": a.get("startsAt") or a.get("starts_at"),
+            "target_partition": labels.get("guardian_target_partition") or labels.get("target_partition"),
+            "target_service": labels.get("guardian_target_service") or labels.get("target_service"),
+            "summary": (a.get("annotations") or {}).get("summary"),
+        })
+    firing = sum(1 for item in compact if str(item.get("status") or "").lower() in {"firing", "pending"})
+    return _truncate(json.dumps({"count": len(compact), "firing_count": firing, "alerts": compact}, indent=2), 16000)
+
+
+register(Skill(
+    name="doctor_alerts", category="doctor",
+    description="List active/recent Sentinel alerts from Doctor across the fleet or for one partition, including starts_at, severity, and guardian_target_* cross-partition labels.",
+    parameters={
+        "partition": "Optional partition filter",
+        "status": "Optional status filter (firing, pending, resolved)",
+    },
+    status_prefix="Querying Doctor alerts",
+    handler=_tool_doctor_alerts,
+))
+
+# ---------------------------------------------------------------------------
+
+async def _tool_doctor_slos(args: dict) -> str:
+    partition = str(args.get("partition", "")).strip()
+    params = ["tenant=default"]
+    if partition:
+        params.append(f"partition={quote_plus(partition)}")
+    try:
+        raw = await _doctor_get(f"/v1/slos?{'&'.join(params)}")
+        payload = json.loads(raw)
+    except Exception as e:
+        logger.warning("doctor_slos failed: %s", e)
+        return f"Doctor SLOs query failed: {e}"
+    slos = payload if isinstance(payload, list) else (payload.get("slos") or payload.get("items") or [] if isinstance(payload, dict) else [])
+    compact = []
+    for s in slos[:50]:
+        if not isinstance(s, dict):
+            continue
+        st = s.get("status") if isinstance(s.get("status"), dict) else {}
+        compact.append({
+            "id": s.get("id"),
+            "name": s.get("name"),
+            "partition": s.get("partition"),
+            "service": s.get("service"),
+            "objective": s.get("objective"),
+            "state": st.get("state") or s.get("state") or (s.get("status") if isinstance(s.get("status"), str) else ""),
+            "current_sli": st.get("sli") or st.get("currentSli"),
+            "budget_remaining": st.get("budgetRemaining") or st.get("budget_remaining"),
+            "fast_burn": st.get("fastBurn") or st.get("fast_burn"),
+            "slow_burn": st.get("slowBurn") or st.get("slow_burn"),
+        })
+    return _truncate(json.dumps({"count": len(compact), "slos": compact}, indent=2), 16000)
+
+
+register(Skill(
+    name="doctor_slos", category="doctor",
+    description="List SLOs, error budgets, and fast/slow burn-rate states for a partition.",
+    parameters={"partition": "Optional partition filter"},
+    status_prefix="Querying Doctor SLOs",
+    handler=_tool_doctor_slos,
+))
+
+# ---------------------------------------------------------------------------
+
+async def _tool_doctor_probes(args: dict) -> str:
+    partition = str(args.get("partition", "")).strip()
+    failing_only = _to_bool(args.get("failing_only"), default=False)
+    try:
+        raw = await _doctor_get("/v1/guardian/probes")
+        payload = json.loads(raw)
+    except Exception as e:
+        logger.warning("doctor_probes failed: %s", e)
+        return f"Doctor probes query failed: {e}"
+    probes = payload.get("probes") or [] if isinstance(payload, dict) else []
+    out = []
+    for p in probes:
+        if not isinstance(p, dict):
+            continue
+        p_part = str(p.get("partition") or "")
+        t_part = str(p.get("targetPartition") or p.get("target_partition") or "")
+        if partition and p_part != partition and t_part != partition:
+            continue
+        ok = p.get("healthy")
+        st = str(p.get("status") or "").lower()
+        is_fail = (ok is False) or st in {"failing", "failed", "down", "error", "unhealthy"}
+        if failing_only and not is_fail:
+            continue
+        out.append(p)
+    return _truncate(json.dumps({
+        "count": len(out),
+        "pusherSummary": payload.get("pusherSummary") if isinstance(payload, dict) else None,
+        "probes": out[:50],
+    }, indent=2), 16000)
+
+
+register(Skill(
+    name="doctor_probes", category="doctor",
+    description="List Guardian synthetic probe results from Doctor, including failing HTTP statuses, error messages, targets, and pusher freshness.",
+    parameters={
+        "partition": "Optional partition filter",
+        "failing_only": "If true, return only unhealthy/failing probes",
+    },
+    status_prefix="Querying Doctor probes",
+    handler=_tool_doctor_probes,
+))
+
+# ---------------------------------------------------------------------------
+
+async def _tool_doctor_services_discover(args: dict) -> str:
+    partition = str(args.get("partition", "")).strip()
+    window = str(args.get("window", "1h")).strip() or "1h"
+    try:
+        raw = await _doctor_get(f"/v1/services/discover?tenant=default&window={quote_plus(window)}")
+        payload = json.loads(raw)
+    except Exception as e:
+        logger.warning("doctor_services_discover failed: %s", e)
+        return f"Doctor service discovery failed: {e}"
+    services = payload.get("services") or [] if isinstance(payload, dict) else []
+    if partition:
+        services = [
+            s for s in services
+            if isinstance(s, dict) and (
+                str(s.get("partition") or "") == partition
+                or str(s.get("name") or s.get("service") or "").startswith(f"{partition}.")
+            )
+        ]
+    return _truncate(json.dumps({
+        "window": window,
+        "partition": partition,
+        "total_services": len(services),
+        "services": services[:60],
+    }, indent=2), 16000)
+
+
+register(Skill(
+    name="doctor_services_discover", category="doctor",
+    description="Discover active services and their available telemetry signals (logs, traces, metrics) from Doctor.",
+    parameters={
+        "partition": "Optional partition filter",
+        "window": "Lookback window (default 1h)",
+    },
+    status_prefix="Discovering Doctor services",
+    handler=_tool_doctor_services_discover,
+))
+
+# ---------------------------------------------------------------------------
+
+_SQL_FORBIDDEN_RE = re.compile(
+    r"\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|TRUNCATE|COPY|ATTACH|DETACH|PRAGMA|GRANT|REVOKE)\b",
+    re.I,
+)
+
+
+async def _tool_doctor_sql_query(args: dict) -> str:
+    sql = str(args.get("sql", "")).strip()
+    if not sql:
+        return "Error: sql query is required"
+    stripped = sql.lstrip("(").strip()
+    upper = stripped.upper()
+    if not (upper.startswith("SELECT") or upper.startswith("WITH")):
+        return "Error: only read-only SELECT or WITH queries are allowed"
+    if ";" in sql.rstrip(";"):
+        return "Error: multiple SQL statements are not allowed"
+    sql_clean = sql.rstrip(";").strip()
+    if _SQL_FORBIDDEN_RE.search(sql_clean):
+        return "Error: DDL/DML statements are not allowed in doctor_sql_query"
+
+    from_ts = str(args.get("from", "")).strip()
+    to_ts = str(args.get("to", "")).strip()
+    if not from_ts and not to_ts:
+        now = datetime.now(timezone.utc)
+        from_ts = (now - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        to_ts = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    limit = _to_int(args.get("limit"), default=200, minimum=1, maximum=500)
+    body: dict[str, object] = {
+        "tenant": "default",
+        "sql": sql_clean,
+        "limit": limit,
+    }
+    if from_ts:
+        body["from"] = from_ts
+    if to_ts:
+        body["to"] = to_ts
+    try:
+        raw = await _doctor_post("/v1/sql/query", body, timeout=httpx.Timeout(30.0))
+        payload = json.loads(raw)
+        if isinstance(payload, dict) and isinstance(payload.get("nodes"), list):
+            payload["note"] = (
+                "DuckDB backend returned per-node partial results; aggregate across nodes carefully."
+            )
+        return _truncate(json.dumps(payload, indent=2), 16000)
+    except Exception as e:
+        logger.warning("doctor_sql_query failed: %s", e)
+        return f"Doctor SQL query failed: {e}"
+
+
+register(Skill(
+    name="doctor_sql_query", category="doctor",
+    description="Run a read-only SQL SELECT/WITH query over Doctor's `logs`, `metrics`, or `traces` views for high-volume grouping (e.g. error counts by service or trace status). Use single quotes for string literals.",
+    parameters={
+        "sql": "Read-only SELECT or WITH statement against logs, metrics, or traces",
+        "from": "Start time RFC3339 (defaults to 30m ago)",
+        "to": "End time RFC3339 (defaults to now)",
+        "limit": "Max rows (default 200, max 500)",
+    },
+    status_prefix="Running Doctor SQL query",
+    handler=_tool_doctor_sql_query,
 ))
 
 # ---------------------------------------------------------------------------

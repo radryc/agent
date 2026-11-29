@@ -58,14 +58,14 @@ class DoctorClient:
         return response.json()
 
     # ------------------------------------------------------------------
-    # Sentinel alerts
+    # Sentinel alerts, SLOs, and probes
     # ------------------------------------------------------------------
 
-    async def alerts(self, partition: str) -> list[dict]:
-        payload = await self._get(
-            f"{self.sentinel_url}/v1/alerts",
-            params={"tenant": self.tenant, "partition": partition},
-        )
+    async def alerts(self, partition: str | None = None) -> list[dict]:
+        params: dict[str, Any] = {"tenant": self.tenant}
+        if partition:
+            params["partition"] = partition
+        payload = await self._get(f"{self.sentinel_url}/v1/alerts", params=params)
         if isinstance(payload, list):
             return payload
         if isinstance(payload, dict):
@@ -73,8 +73,41 @@ class DoctorClient:
             return alerts if isinstance(alerts, list) else []
         return []
 
+    async def slos(self, partition: str) -> list[dict]:
+        params: dict[str, Any] = {"tenant": self.tenant}
+        if partition:
+            params["partition"] = partition
+        payload = await self._get(f"{self.base_url}/v1/slos", params=params)
+        if isinstance(payload, list):
+            return payload
+        if isinstance(payload, dict):
+            items = payload.get("slos") or payload.get("items") or []
+            return items if isinstance(items, list) else []
+        return []
+
+    async def probes(self, partition: str | None = None) -> dict:
+        payload = await self._get(f"{self.base_url}/v1/guardian/probes")
+        if not isinstance(payload, dict):
+            return {"probes": []}
+        if not partition:
+            return payload
+        probes = payload.get("probes") or []
+        filtered = [
+            item
+            for item in probes
+            if isinstance(item, dict) and str(item.get("partition") or "") == partition
+        ]
+        return {**payload, "probes": filtered}
+
+    async def services_discover(self, window: str = "1h") -> dict:
+        payload = await self._get(
+            f"{self.base_url}/v1/services/discover",
+            params={"tenant": self.tenant, "window": window},
+        )
+        return payload if isinstance(payload, dict) else {}
+
     # ------------------------------------------------------------------
-    # Metrics
+    # Metrics & exemplars
     # ------------------------------------------------------------------
 
     async def metric(self, query: str, at: datetime | None = None) -> dict:
@@ -103,8 +136,25 @@ class DoctorClient:
         )
         return payload if isinstance(payload, dict) else {}
 
+    async def metric_exemplars(
+        self,
+        query: str,
+        start: datetime,
+        end: datetime,
+    ) -> dict:
+        payload = await self._get(
+            f"{self.base_url}/api/v1/query_exemplars",
+            params={
+                "tenant": self.tenant,
+                "query": query,
+                "start": start.timestamp(),
+                "end": end.timestamp(),
+            },
+        )
+        return payload if isinstance(payload, dict) else {}
+
     # ------------------------------------------------------------------
-    # Logs / traces
+    # Logs / traces (native + LogQL / TraceQL)
     # ------------------------------------------------------------------
 
     async def logs(
@@ -129,6 +179,28 @@ class DoctorClient:
         payload = await self._get(f"{self.base_url}/v1/logs/search", params=params)
         return payload if isinstance(payload, dict) else {}
 
+    async def logql_query_range(
+        self,
+        query: str,
+        start: datetime,
+        end: datetime,
+        *,
+        limit: int = 100,
+        direction: str = "backward",
+    ) -> dict:
+        payload = await self._get(
+            f"{self.base_url}/loki/api/v1/query_range",
+            params={
+                "tenant": self.tenant,
+                "query": query,
+                "start": int(start.timestamp() * 1_000_000_000),
+                "end": int(end.timestamp() * 1_000_000_000),
+                "limit": limit,
+                "direction": direction,
+            },
+        )
+        return payload if isinstance(payload, dict) else {}
+
     async def recent_traces(
         self,
         partition: str,
@@ -147,6 +219,35 @@ class DoctorClient:
         if end:
             params["to"] = end.isoformat()
         payload = await self._get(f"{self.base_url}/v1/traces/recent", params=params)
+        return payload if isinstance(payload, dict) else {}
+
+    async def traceql_search(
+        self,
+        query: str,
+        start: datetime,
+        end: datetime,
+        *,
+        limit: int = 20,
+        spss: int = 5,
+    ) -> dict:
+        payload = await self._get(
+            f"{self.base_url}/api/search",
+            params={
+                "tenant": self.tenant,
+                "q": query,
+                "start": int(start.timestamp()),
+                "end": int(end.timestamp()),
+                "limit": limit,
+                "spss": spss,
+            },
+        )
+        return payload if isinstance(payload, dict) else {}
+
+    async def trace_detail(self, trace_id: str) -> dict:
+        payload = await self._get(
+            f"{self.base_url}/v1/traces/{trace_id}",
+            params={"tenant": self.tenant},
+        )
         return payload if isinstance(payload, dict) else {}
 
     # ------------------------------------------------------------------

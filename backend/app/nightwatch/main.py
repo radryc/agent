@@ -55,7 +55,7 @@ async def lifespan(app: FastAPI):
         ),
     )
     worker = NightwatchWorker(store, guardian, doctor, investigator)
-    configure(store, investigator)
+    configure(store, investigator, worker=worker)
 
     task: asyncio.Task | None = None
     if state.enabled:

@@ -61,6 +61,9 @@ class SettingsPayload(BaseModel):
     triage_preroll_minutes: int | None = None
     triage_max_window_minutes: int | None = None
     triage_max_parallel_queries: int | None = None
+    triage_fast_path_confidence: float | None = None
+    doctor_public_url: str | None = None
+    guardian_public_url: str | None = None
     monofs_router: str | None = None
     monofs_mount: str | None = None
     monofs_overlay: str | None = None

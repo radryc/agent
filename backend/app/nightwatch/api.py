@@ -16,13 +16,19 @@ router = APIRouter()
 
 _store: NightwatchStore | None = None
 _investigator: Investigator | None = None
+_worker: Any | None = None
 _stared_at: datetime | None = None
 
 
-def configure(store: NightwatchStore, investigator: Investigator | None = None) -> None:
-    global _store, _investigator, _stared_at
+def configure(
+    store: NightwatchStore,
+    investigator: Investigator | None = None,
+    worker: Any | None = None,
+) -> None:
+    global _store, _investigator, _worker, _stared_at
     _store = store
     _investigator = investigator
+    _worker = worker
     _stared_at = datetime.utcnow()
 
 
@@ -239,6 +245,85 @@ async def incident(
     if item is None or not _allowed(str(item.get("partition") or ""), effective):
         raise HTTPException(status_code=404, detail="incident not found")
     return item
+
+
+@router.post("/v1/incidents/{incident_id}/reinvestigate", dependencies=[Depends(_authorize)])
+async def reinvestigate_incident(
+    incident_id: str,
+    x_nightwatch_partition_access: str = Header(default=""),
+):
+    store = _require_store()
+    allowed = _partition_filter(x_nightwatch_partition_access)
+    effective = _effective_allowed(allowed, await store.list_assignments())
+    item = await store.get_incident(incident_id)
+    if item is None or not _allowed(str(item.get("partition") or ""), effective):
+        raise HTTPException(status_code=404, detail="incident not found")
+    if _worker is not None:
+        updated = await _worker._maybe_investigate(incident_id, force=True)
+        return updated or await store.get_incident(incident_id)
+    if _investigator is None:
+        raise HTTPException(status_code=503, detail="investigator is not initialized")
+    import json as _json
+    import uuid as _uuid
+
+    prefix = f"ev-{incident_id}-{_uuid.uuid4().hex[:8]}"
+    result = await _investigator.investigate(item, item.get("alerts") or [], evidence_prefix=prefix)
+    for idx, draft in enumerate(result.evidence):
+        await store.add_evidence(
+            incident_id=incident_id,
+            evidence_id=getattr(draft, "id", "") or f"{prefix}-{idx}",
+            kind=draft.kind,
+            query=draft.query,
+            from_ts=draft.from_ts,
+            to_ts=draft.to_ts,
+            result_summary=draft.result_summary,
+            result_hash=draft.result_hash,
+            source=draft.source,
+            metadata=getattr(draft, "metadata", None) or None,
+        )
+    handoff = "handed_off" if result.cross_partition else "none"
+    await store.replace_findings(
+        incident_id,
+        [
+            {
+                "candidate_partition": c.partition,
+                "candidate_service": c.service,
+                "score": c.score,
+                "confidence": c.confidence,
+                "rationale": c.rationale,
+                "relation": getattr(c, "relation", ""),
+                "signals": getattr(c, "signals", []),
+                "handoff_status": handoff,
+            }
+            for c in result.candidates
+        ],
+    )
+    await store.update_incident(
+        incident_id,
+        status="open",
+        last_investigated_at=datetime.utcnow(),
+        root_cause_partition=result.root_cause_partition,
+        root_cause_service=result.root_cause_service,
+        confidence=result.confidence,
+        summary=result.summary,
+        handoff_status=handoff,
+        escalation_status="recommended" if result.escalate else "none",
+        escalation_target=result.escalation_target or None,
+        escalation_reason=result.escalation_reason or None,
+        recommended_action=result.recommended_action,
+        recommendation_target=result.recommendation_target,
+        investigation_error=result.error or None,
+        rationale=result.rationale or None,
+        falsification=getattr(result, "falsification", "") or None,
+        causal_chain_json=_json.dumps(getattr(result, "causal_chain", []) or [], default=str),
+        timeline_json=_json.dumps(getattr(result, "correlated_timeline", []) or [], default=str),
+        change_correlation_json=_json.dumps(getattr(result, "change_correlations", []) or [], default=str),
+        slo_impacts_json=_json.dumps(getattr(result, "slo_impacts", []) or [], default=str),
+        golden_signals_json=_json.dumps(getattr(result, "golden_signals", []) or [], default=str),
+        evidence_ids_json=_json.dumps(getattr(result, "evidence_ids", []) or [], default=str),
+        deep_links_json=_json.dumps(getattr(result, "deep_links", []) or [], default=str),
+    )
+    return await store.get_incident(incident_id)
 
 
 @router.post(

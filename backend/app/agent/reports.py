@@ -208,6 +208,39 @@ def _metric_has_data(payload: Any) -> bool:
     return False
 
 
+def _metric_is_anomalous(payload: Any, label: str) -> bool:
+    if not _metric_has_data(payload):
+        return False
+    lowered = label.lower()
+    if not _ANOMALY_RE.search(label) and not lowered.startswith(("up{", "guardian_probe_up{")):
+        return False
+    # Check actual numeric samples so zero-value healthy error series aren't flagged.
+    samples: list[float] = []
+    if isinstance(payload, dict):
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        for item in (data.get("result") or payload.get("results") or []):
+            if not isinstance(item, dict):
+                continue
+            val = item.get("value")
+            if isinstance(val, list) and len(val) > 1:
+                try:
+                    samples.append(float(val[1]))
+                except (TypeError, ValueError):
+                    pass
+            elif isinstance(item.get("last"), list) and len(item["last"]) > 1:
+                try:
+                    samples.append(float(item["last"][1]))
+                except (TypeError, ValueError):
+                    pass
+    if not samples:
+        return bool(_ANOMALY_RE.search(label))
+    if lowered.startswith(("up{", "guardian_probe_up{")):
+        return min(samples) == 0.0
+    if any(tok in lowered for tok in ("error", "5..", "5xx", "fail", "timeout", "oom")):
+        return max(samples) > 0.0
+    return max(samples) > 0.0
+
+
 def _metric_label(execution: ToolExecution) -> str:
     promql = str(execution.args.get("promql") or "").strip()
     if promql:
@@ -223,7 +256,7 @@ def _metric_label(execution: ToolExecution) -> str:
 
 
 def _kind_for(name: str) -> str:
-    if name.startswith("doctor_metrics") or "metric" in name:
+    if name.startswith("doctor_metrics") or "metric" in name or name in {"doctor_slos", "doctor_probes"}:
         return "metric"
     if name.startswith("doctor_log") or "log" in name:
         return "log"
@@ -242,8 +275,9 @@ def _source_for(name: str) -> str:
     return "doctor"
 
 
-def _evidence(execution: ToolExecution) -> EvidenceRecord:
+def _evidence(execution: ToolExecution, *, evidence_id: str = "") -> EvidenceRecord:
     return EvidenceRecord(
+        id=evidence_id,
         kind=_kind_for(execution.name),  # type: ignore[arg-type]
         source=_source_for(execution.name),  # type: ignore[arg-type]
         query=f"{execution.name}({_short(execution.args, 180)})",
@@ -314,7 +348,7 @@ def build_telemetry_report(
     partition: str, executions: list[ToolExecution]
 ) -> TelemetryReport:
     report = TelemetryReport(partition=partition)
-    for execution in executions:
+    for idx, execution in enumerate(executions):
         kind = _kind_for(execution.name)
         payload = _loads(execution.result)
         if execution.empty:
@@ -323,7 +357,7 @@ def build_telemetry_report(
             label = _metric_label(execution)
             if label and label not in report.metrics_queried:
                 report.metrics_queried.append(label)
-            if _metric_has_data(payload) and _ANOMALY_RE.search(label):
+            if _metric_is_anomalous(payload, label):
                 if label not in report.anomalous_metrics:
                     report.anomalous_metrics.append(label)
         elif kind == "log":
@@ -334,7 +368,7 @@ def build_telemetry_report(
             for failure in _span_failures(execution):
                 if failure not in report.failing_spans:
                     report.failing_spans.append(failure)
-        report.evidence.append(_evidence(execution))
+        report.evidence.append(_evidence(execution, evidence_id=f"ev-tel-{idx}"))
 
     for signal in report.empty_signals:
         kind = _kind_for(signal)
@@ -364,7 +398,7 @@ def build_topology_report(
     partition: str, executions: list[ToolExecution]
 ) -> TopologyReport:
     report = TopologyReport(partition=partition, health_status=_topology_health(executions))
-    for execution in executions:
+    for idx, execution in enumerate(executions):
         payload = _loads(execution.result)
         for value in _collect_strings(payload, {"drifted_intents", "driftedIntents", "drifted"}):
             if value not in report.drifted_intents:
@@ -379,10 +413,32 @@ def build_topology_report(
         ):
             if value not in report.cross_partition_targets:
                 report.cross_partition_targets.append(value)
+        # Also parse Guardian's real /api/partitions/{p} intents[] & assets[] shape
+        if isinstance(payload, dict) and isinstance(payload.get("intents"), list):
+            for intent in payload["intents"]:
+                if not isinstance(intent, dict):
+                    continue
+                iname = str(intent.get("name") or "").strip()
+                istatus = f"{intent.get('status', '')} {intent.get('displayStatus', '')} {intent.get('health', '')}".lower()
+                if iname and "drift" in istatus and iname not in report.drifted_intents:
+                    report.drifted_intents.append(iname)
+                if iname and any(tok in istatus for tok in ("fail", "degrad", "error", "attention")) and report.health_status == "healthy":
+                    report.health_status = "degraded"
+                for asset in intent.get("assets") or []:
+                    if not isinstance(asset, dict):
+                        continue
+                    aname = str(asset.get("name") or "").strip()
+                    astatus = f"{asset.get('status', '')} {asset.get('displayStatus', '')} {asset.get('health', '')} {asset.get('observedHealth', '')}".lower()
+                    if aname and any(tok in astatus for tok in ("fail", "unhealthy", "critical", "error", "down")):
+                        label = f"{iname}.{aname}" if iname else aname
+                        if label not in report.failing_assets:
+                            report.failing_assets.append(label)
+                        report.health_status = "failing"
         if execution.name in {
             "guardian_intent_activity",
             "doctor_event_analysis",
             "doctor_guardian_events",
+            "guardian_partition_rollouts",
         } and not execution.empty:
             raw = execution.result or ""
             entry = f"{execution.name}: {_short(raw, 240)}"
@@ -400,7 +456,7 @@ def build_topology_report(
                 detail = f"{execution.name}: {_short(line, 320)}"
                 if detail not in report.recent_events:
                     report.recent_events.append(detail)
-        report.evidence.append(_evidence(execution))
+        report.evidence.append(_evidence(execution, evidence_id=f"ev-topo-{idx}"))
     return report
 
 
