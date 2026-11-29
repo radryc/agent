@@ -8,15 +8,22 @@ from typing import Any
 
 import httpx
 
-# Ensure the standalone sibling repo (`../prefetcher/python`) is importable in
-# local dev/test checkouts when not installed into site-packages.
-_SIBLING_PYTHON = Path(__file__).resolve().parents[4] / "prefetcher" / "python"
-if _SIBLING_PYTHON.is_dir():
-    if str(_SIBLING_PYTHON) not in sys.path:
-        sys.path.insert(0, str(_SIBLING_PYTHON))
+# Ensure the standalone prefetcher repo is importable in local dev/test
+# checkouts when it is not installed into site-packages. The monorepo layout
+# puts it next to the agent checkout; CI checks it out inside the repo root.
+_PREFETCHER_CANDIDATES = (
+    Path(__file__).resolve().parents[4] / "prefetcher" / "python",
+    Path(__file__).resolve().parents[3] / "prefetcher" / "python",
+)
+for _candidate in _PREFETCHER_CANDIDATES:
+    if not _candidate.is_dir():
+        continue
+    if str(_candidate) not in sys.path:
+        sys.path.insert(0, str(_candidate))
     _existing_pkg = sys.modules.get("prefetcher")
     if _existing_pkg is not None and getattr(_existing_pkg, "__file__", None) is None:
         sys.modules.pop("prefetcher", None)
+    break
 
 from prefetcher.event_llm import (  # noqa: E402
     EventContext,
