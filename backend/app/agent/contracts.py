@@ -204,6 +204,9 @@ class SteveProposalReport(BaseModel):
     validation_result: str = ""
     verification_command: str = ""
     summary: str = ""
+    harness_version: str = ""
+    gate_triggers: list[str] = Field(default_factory=list)
+    quote_repairs: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +244,7 @@ class ApprovalRequestEvent(BaseModel):
     tool: Literal[
         "guardian_reconcile",
         "guardian_deploy_partition",
+        "workspace_apply_draft",
         "workspace_commit",
         "workspace_push",
     ]

@@ -24,7 +24,7 @@ from app.agent.guardrails import tool_result_is_empty
 
 _ERROR_RE = re.compile(r"\b(error|exception|fail(?:ed|ure)?|panic|fatal|timeout|5\d\d)\b", re.I)
 _ANOMALY_RE = re.compile(r"(error|fail|5\d\d|latency|timeout|usage|memory|cpu|oom)", re.I)
-_MUTATING_WRITE_TOOLS = {"workspace_write", "workspace_commit"}
+_MUTATING_WRITE_TOOLS = {"workspace_write", "workspace_edit", "workspace_commit"}
 
 
 @dataclass

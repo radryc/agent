@@ -1,18 +1,51 @@
-import { Copy, Check } from "lucide-react";
-import { useState } from "react";
+import { Copy, Check, Zap, Clock } from "lucide-react";
+import { useEffect, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import AgentAvatar, { type AvatarPersona } from "./AgentAvatar";
 import CodeBlock from "./CodeBlock";
 import VerdictCard, { type Verdict } from "./VerdictCard";
-import type { Message } from "../../types";
+import type { Message, TurnStats } from "../../types";
 
 interface MessageBubbleProps {
   message: Message;
   isStreaming?: boolean;
   streamContent?: string;
+  streamStartedAt?: number | null;
+  streamTokenCount?: number;
   /** Override the persona that authored this message. */
   persona?: AvatarPersona;
+}
+
+function formatDurationMs(ms?: number): string {
+  if (ms === undefined || ms === null || Number.isNaN(ms)) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
+function buildStatsTooltip(stats: TurnStats): string {
+  const parts: string[] = [];
+  if (stats.prompt_tokens !== undefined) {
+    parts.push(`Prompt: ${stats.prompt_tokens.toLocaleString()} tok`);
+  }
+  if (stats.completion_tokens !== undefined) {
+    parts.push(
+      `Predicted: ${stats.completion_tokens.toLocaleString()} tok${stats.estimated ? " (est.)" : ""}`
+    );
+  }
+  if (stats.total_tokens !== undefined) {
+    parts.push(`Total: ${stats.total_tokens.toLocaleString()} tok`);
+  }
+  if (stats.prompt_per_second !== undefined) {
+    parts.push(`Prompt speed: ${stats.prompt_per_second.toFixed(1)} tok/s`);
+  }
+  if (stats.llm_ms !== undefined && stats.elapsed_ms !== undefined) {
+    parts.push(`LLM: ${formatDurationMs(stats.llm_ms)} / Wall: ${formatDurationMs(stats.elapsed_ms)}`);
+  }
+  if (stats.model) {
+    parts.push(`Model: ${stats.model}`);
+  }
+  return parts.join(" · ");
 }
 
 const PERSONA_NAMES: Record<AvatarPersona, string> = {
@@ -26,6 +59,21 @@ const PERSONA_BADGES: Record<AvatarPersona, string> = {
 };
 
 const VIDEO_RE = /\.(mp4|webm|mov|mkv|avi|m4v)(\?|$)/i;
+const STEVE_SECTION_MARKERS = ["\n\n---\n\n## Software Steve\n", "\n---\n\n## Software Steve\n", "## Software Steve\n"];
+
+function extractSteveSection(text: string): { before: string; steveMarkdown: string } | null {
+  for (const marker of STEVE_SECTION_MARKERS) {
+    const idx = text.indexOf(marker);
+    if (idx >= 0) {
+      const headingOffset = marker.indexOf("## Software Steve");
+      return {
+        before: text.slice(0, idx).trim(),
+        steveMarkdown: text.slice(idx + headingOffset).trim(),
+      };
+    }
+  }
+  return null;
+}
 const AUDIO_RE = /\.(mp3|wav|flac|ogg|m4a|aac)(\?|$)/i;
 
 /**
@@ -129,23 +177,48 @@ export default function MessageBubble({
   message,
   isStreaming = false,
   streamContent,
+  streamStartedAt = null,
+  streamTokenCount = 0,
   persona,
 }: MessageBubbleProps) {
   const [copied, setCopied] = useState(false);
+  const [nowPerf, setNowPerf] = useState<number>(() => performance.now());
+
+  useEffect(() => {
+    if (!isStreaming) return;
+    setNowPerf(performance.now());
+    const id = window.setInterval(() => setNowPerf(performance.now()), 150);
+    return () => window.clearInterval(id);
+  }, [isStreaming]);
+
   const isUser = message.role === "user";
   const content = isStreaming ? streamContent || "" : message.content;
   const activePersona: AvatarPersona = persona ?? message.persona ?? "otto";
+  const stats = !isUser && !isStreaming ? message.metadata?.stats : undefined;
+  const liveElapsedMs =
+    isStreaming && streamStartedAt !== null ? Math.max(1, nowPerf - streamStartedAt) : 0;
+  const liveTps =
+    liveElapsedMs > 150 && streamTokenCount > 0
+      ? (streamTokenCount / (liveElapsedMs / 1000)).toFixed(1)
+      : null;
   const verdictSplit =
     !isUser && !isStreaming ? splitLeadingVerdict(content) : null;
   const structuredVerdict =
     !isUser && !isStreaming
       ? message.metadata?.verdict ?? verdictSplit?.verdict ?? null
       : null;
+  const steveSplit =
+    !isUser && !isStreaming && structuredVerdict
+      ? extractSteveSection(verdictSplit ? verdictSplit.rest : content)
+      : null;
   const narrativeMarkdown = verdictSplit
-    ? verdictSplit.rest
+    ? steveSplit
+      ? steveSplit.before
+      : verdictSplit.rest
     : structuredVerdict
       ? structuredVerdict.otto_response || ""
       : content;
+  const steveProposalMarkdown = steveSplit?.steveMarkdown || null;
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(content);
@@ -200,10 +273,25 @@ export default function MessageBubble({
           >
             Agent
           </span>
+          {!isStreaming && message.metadata?.steve?.harness_version && (
+            <span className="rounded bg-purple-500/10 px-1.5 py-0.5 font-mono text-[9px] text-purple-300/90">
+              {message.metadata.steve.harness_version}
+            </span>
+          )}
           {isStreaming && (
-            <span className="ml-auto flex items-center gap-1.5 text-[10px] text-accent-cyan">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent-cyan" />
-              Streaming
+            <span className="ml-auto flex items-center gap-2 font-mono text-[10px] text-accent-cyan">
+              {streamTokenCount > 0 && (
+                <span className="text-gray-400">
+                  ~{streamTokenCount} tok{liveTps ? ` · ${liveTps} tok/s` : ""}
+                </span>
+              )}
+              {liveElapsedMs > 0 && (
+                <span className="text-gray-500">{(liveElapsedMs / 1000).toFixed(1)}s</span>
+              )}
+              <span className="flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent-cyan" />
+                Streaming
+              </span>
             </span>
           )}
         </div>
@@ -227,6 +315,28 @@ export default function MessageBubble({
                     </ReactMarkdown>
                   </div>
                 </details>
+              )}
+              {steveProposalMarkdown && (
+                <div className="rounded-xl border border-purple-500/35 bg-purple-950/20 px-4 py-3">
+                  <div className="mb-2 flex items-center gap-2">
+                    <span className="rounded-full border border-purple-500/40 bg-purple-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-purple-300">
+                      Software Steve Proposal
+                    </span>
+                    {message.metadata?.steve?.harness_version && (
+                      <span className="font-mono text-[10px] text-gray-500">
+                        harness: {message.metadata.steve.harness_version}
+                      </span>
+                    )}
+                  </div>
+                  <div className="md-content text-sm leading-relaxed text-gray-200">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={markdownComponents}
+                    >
+                      {steveProposalMarkdown}
+                    </ReactMarkdown>
+                  </div>
+                </div>
               )}
             </div>
           ) : (
@@ -258,9 +368,53 @@ export default function MessageBubble({
           </button>
         )}
 
-        {!isStreaming && message.created_at && (
-          <div className="px-4 pb-2 text-right text-[10px] text-gray-600">
-            {new Date(message.created_at).toLocaleTimeString()}
+        {!isStreaming && (stats || message.created_at) && (
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-dark-600/60 bg-dark-900/35 px-4 py-1.5 font-mono text-[10px] text-gray-500"
+            title={stats ? buildStatsTooltip(stats) : undefined}
+          >
+            {stats && (
+              <>
+                {stats.tokens_per_second !== undefined && stats.tokens_per_second > 0 && (
+                  <span className="inline-flex items-center gap-1 text-emerald-400/90">
+                    <Zap size={10} />
+                    {stats.tokens_per_second.toFixed(1)} tok/s
+                  </span>
+                )}
+                {stats.completion_tokens !== undefined && stats.completion_tokens > 0 && (
+                  <span className="text-gray-400">
+                    {stats.estimated ? "~" : ""}
+                    {stats.completion_tokens.toLocaleString()} tokens
+                    {stats.prompt_tokens
+                      ? ` (${stats.prompt_tokens.toLocaleString()} prompt)`
+                      : ""}
+                  </span>
+                )}
+                {stats.elapsed_ms !== undefined && (
+                  <span className="inline-flex items-center gap-1 text-gray-400">
+                    <Clock size={10} />
+                    {formatDurationMs(stats.elapsed_ms)}
+                  </span>
+                )}
+                {(stats.rounds && stats.rounds > 1) || (stats.tool_calls && stats.tool_calls > 0) ? (
+                  <span className="text-gray-500">
+                    {stats.rounds ? `${stats.rounds}r` : ""}
+                    {stats.rounds && stats.tool_calls ? " · " : ""}
+                    {stats.tool_calls ? `${stats.tool_calls} tool${stats.tool_calls === 1 ? "" : "s"}` : ""}
+                  </span>
+                ) : null}
+                {stats.model && (
+                  <span className="truncate max-w-[160px] text-gray-600">
+                    {stats.model}
+                  </span>
+                )}
+              </>
+            )}
+            {message.created_at && (
+              <span className="ml-auto text-gray-600">
+                {new Date(message.created_at).toLocaleTimeString()}
+              </span>
+            )}
           </div>
         )}
       </div>

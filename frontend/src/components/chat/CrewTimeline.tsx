@@ -11,10 +11,23 @@ const AGENT_ACCENT: Record<string, string> = {
   outage_otto: "text-amber-300",
 };
 
-function phaseLabel(agentId: CrewStepEvent["agent_id"]): string {
+const STEVE_TASK_LABELS: Record<string, string> = {
+  "steve.locate": "Locate",
+  "steve.read": "Read",
+  "steve.edit": "Edit",
+  "steve.verify": "Verify",
+  "steve.interlock": "Gate",
+  "steve.diff": "Diff",
+  "steve.complete": "Done",
+};
+
+function phaseLabel(agentId: CrewStepEvent["agent_id"], taskName?: string): string {
   if (agentId === "rca_correlator") return "1. Correlate";
   if (agentId === "telemetry_hound" || agentId === "topology_auditor") return "2. Drill-down";
   if (agentId === "outage_otto") return "3. Synthesize";
+  if (agentId === "software_steve" && taskName && STEVE_TASK_LABELS[taskName]) {
+    return STEVE_TASK_LABELS[taskName];
+  }
   return "Patch";
 }
 
@@ -33,7 +46,7 @@ export default function CrewTimeline() {
   if (activeCrewSteps.length === 0) return null;
 
   const agents = Array.from(new Set(activeCrewSteps.map((step) => step.agent_id)));
-  const phases = Array.from(new Set(activeCrewSteps.map((s) => phaseLabel(s.agent_id))));
+  const phases = Array.from(new Set(activeCrewSteps.map((s) => phaseLabel(s.agent_id, s.task_name))));
 
   return (
     <div className="shrink-0 border-b border-dark-600 bg-dark-800/60">
@@ -75,7 +88,7 @@ export default function CrewTimeline() {
                 <summary className="flex cursor-pointer list-none items-center gap-2">
                   <StatusIcon status={step.status} />
                   <span className="rounded bg-dark-700 px-1 py-0.5 text-[9px] text-gray-400">
-                    {phaseLabel(step.agent_id)}
+                    {phaseLabel(step.agent_id, step.task_name)}
                   </span>
                   <span className={`shrink-0 font-semibold ${AGENT_ACCENT[step.agent_id] || "text-gray-300"}`}>
                     [{step.agent_name}]

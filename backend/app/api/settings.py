@@ -54,6 +54,12 @@ class SettingsPayload(BaseModel):
     steve_llm_model: str | None = None
     steve_llm_api_key: str | None = None
     steve_system_prompt: str | None = None
+    steve_harness_enabled: bool | None = None
+    steve_max_rounds: int | None = None
+    steve_interlock_enabled: bool | None = None
+    steve_verify_exec_enabled: bool | None = None
+    steve_harness_path: str | None = None
+    steve_sim_path: str | None = None
     auto_switch_enabled: bool | None = None
     auto_push_enabled: bool | None = None
     agent_flow_enabled: bool | None = None

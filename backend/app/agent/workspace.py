@@ -226,7 +226,15 @@ async def workspace_status(args: dict) -> str:
 
 
 async def workspace_list(args: dict) -> str:
+    from app.agent import steve_draft
+
     raw = str(args.get("path", ".")).strip() or "."
+    active_draft = steve_draft.get_active_draft()
+    if active_draft is not None:
+        merged = await active_draft.list_dir(raw)
+        if merged is not None:
+            return _truncate(merged)
+
     if headless_active():
         try:
             response = await _socket_fs_call("list", path=raw)
@@ -287,10 +295,77 @@ async def workspace_list(args: dict) -> str:
     return _truncate("\n".join(entries))
 
 
+def _to_optional_int(val: object) -> int | None:
+    if val is None or val == "":
+        return None
+    try:
+        return int(val)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_bool_flag(val: object, default: bool = False) -> bool:
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    return str(val).strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
+def _format_ranged_text(
+    rel_label: str,
+    text: str,
+    *,
+    start_line: int | None,
+    end_line: int | None,
+    line_numbers: bool,
+) -> str:
+    if start_line is None and end_line is None and not line_numbers:
+        return text
+    lines = text.splitlines()
+    total = len(lines)
+    if total == 0:
+        return f"[{rel_label} · empty file]" if line_numbers else ""
+    s = max(1, start_line) if start_line is not None else 1
+    if s > total:
+        return f"Error: start_line {s} exceeds file length ({total} lines in '{rel_label}')"
+    e = end_line if end_line is not None else min(total, s + 499)
+    e = max(s, min(total, e, s + 499))
+    selected = lines[s - 1 : e]
+    width = max(4, len(str(e)))
+    body = (
+        "\n".join(f"{idx:>{width}} | {line}" for idx, line in enumerate(selected, start=s))
+        if line_numbers
+        else "\n".join(selected)
+    )
+    out = f"[{rel_label} · lines {s}-{e} of {total}]\n{body}"
+    if e < total and end_line is None:
+        out += f"\n...[{total - e} more lines; pass start_line={e + 1} to continue]"
+    return out
+
+
 async def workspace_read(args: dict) -> str:
+    from app.agent import steve_draft
+
     raw = str(args.get("path", "")).strip()
     if not raw:
         return "Error: path is required"
+
+    start_line = _to_optional_int(args.get("start_line"))
+    end_line = _to_optional_int(args.get("end_line"))
+    line_numbers = _to_bool_flag(args.get("line_numbers"), default=False)
+    max_bytes = _to_optional_int(args.get("max_bytes")) or MAX_READ_BYTES
+    max_bytes = max(1024, min(max_bytes, 512_000))
+
+    active_draft = steve_draft.get_active_draft()
+    if active_draft is not None:
+        return await active_draft.read_file(
+            raw,
+            start_line=start_line,
+            end_line=end_line,
+            line_numbers=line_numbers,
+            max_bytes=max_bytes,
+        )
 
     if headless_active():
         try:
@@ -299,7 +374,7 @@ async def workspace_read(args: dict) -> str:
             if stat.get("is_dir"):
                 return f"Error: '{raw}' is a directory"
             read_response = await _socket_fs_call(
-                "read", path=raw, offset=0, size=MAX_READ_BYTES
+                "read", path=raw, offset=0, size=max_bytes
             )
         except WorkspaceError as exc:
             return f"Error: {exc}"
@@ -313,7 +388,14 @@ async def workspace_read(args: dict) -> str:
                 f"'{raw}' appears to be binary ({total} bytes). "
                 "Reading binary files is not supported."
             )
-        if truncated:
+        text = _format_ranged_text(
+            raw,
+            text,
+            start_line=start_line,
+            end_line=end_line,
+            line_numbers=line_numbers,
+        )
+        if truncated and start_line is None and end_line is None:
             text += f"\n...[truncated at {len(data)} bytes of {total}]"
         return text
 
@@ -328,8 +410,8 @@ async def workspace_read(args: dict) -> str:
     except OSError as exc:
         return f"Error reading '{_relative(target)}': {exc}"
 
-    truncated = len(data) > MAX_READ_BYTES
-    chunk = data[:MAX_READ_BYTES]
+    truncated = len(data) > max_bytes
+    chunk = data[:max_bytes]
     try:
         text = chunk.decode("utf-8")
     except UnicodeDecodeError:
@@ -337,12 +419,21 @@ async def workspace_read(args: dict) -> str:
             f"'{_relative(target)}' appears to be binary ({len(data)} bytes). "
             "Reading binary files is not supported."
         )
-    if truncated:
-        text += f"\n...[truncated at {MAX_READ_BYTES} bytes of {len(data)}]"
+    text = _format_ranged_text(
+        _relative(target),
+        text,
+        start_line=start_line,
+        end_line=end_line,
+        line_numbers=line_numbers,
+    )
+    if truncated and start_line is None and end_line is None:
+        text += f"\n...[truncated at {max_bytes} bytes of {len(data)}]"
     return text
 
 
 async def workspace_write(args: dict) -> str:
+    from app.agent import steve_draft
+
     raw = str(args.get("path", "")).strip()
     content = args.get("content")
     if not raw:
@@ -353,6 +444,10 @@ async def workspace_write(args: dict) -> str:
         content = str(content)
 
     create_dirs = str(args.get("create_dirs", "true")).strip().lower() not in {"false", "0", "no"}
+
+    active_draft = steve_draft.get_active_draft()
+    if active_draft is not None and not _to_bool_flag(args.get("_bypass_draft"), default=False):
+        return await active_draft.write_file(raw, content, create_dirs=create_dirs)
 
     if headless_active():
         try:
@@ -402,9 +497,96 @@ async def workspace_write(args: dict) -> str:
     return f"Wrote {len(content.encode('utf-8'))} bytes to {_relative(target)} ({state})"
 
 
-async def workspace_diff(args: dict) -> str:
-    cmd = ["diff"]
+async def workspace_edit(args: dict) -> str:
+    """Surgical search-and-replace on a workspace or staged draft file."""
+    from app.agent import steve_draft
+
+    raw = str(args.get("path", "")).strip()
+    old_str = args.get("old_str")
+    new_str = args.get("new_str")
+    if not raw:
+        return "Error: path is required"
+    if old_str is None:
+        return "Error: old_str is required"
+    if new_str is None:
+        return "Error: new_str is required"
+    if not isinstance(old_str, str):
+        old_str = str(old_str)
+    if not isinstance(new_str, str):
+        new_str = str(new_str)
+    replace_all = _to_bool_flag(args.get("replace_all"), default=False)
+
+    active_draft = steve_draft.get_active_draft()
+    if active_draft is not None:
+        return await active_draft.edit_file(
+            raw, old_str, new_str, replace_all=replace_all
+        )
+
+    # Direct (confirmed) edit outside a draft overlay
+    temp_draft = steve_draft.DraftOverlay("direct-edit")
+    res = await temp_draft.edit_file(raw, old_str, new_str, replace_all=replace_all)
+    if res.startswith("Error:"):
+        return res
+    entry = next(iter(temp_draft.entries.values()))
+    write_res = await workspace_write(
+        {"path": entry.path, "content": entry.content, "_bypass_draft": True}
+    )
+    if write_res.startswith("Error:"):
+        return write_res
+    return f"{write_res}\n{res}"
+
+
+async def workspace_grep(args: dict) -> str:
+    """Search staged draft edits and local workspace files."""
+    from app.agent import steve_draft
+
+    query = str(args.get("query", ""))
     path = str(args.get("path", "")).strip()
+    file_pattern = str(args.get("file_pattern", "")).strip()
+    regex = _to_bool_flag(args.get("regex"), default=False)
+    case_sensitive = _to_bool_flag(args.get("case_sensitive"), default=False)
+    max_results = _to_optional_int(args.get("max_results")) or 30
+
+    active_draft = steve_draft.get_active_draft() or steve_draft.DraftOverlay("ephemeral-grep")
+    return await active_draft.grep_workspace(
+        query,
+        path=path,
+        file_pattern=file_pattern,
+        regex=regex,
+        case_sensitive=case_sensitive,
+        max_results=max_results,
+    )
+
+
+async def workspace_apply_draft(args: dict) -> str:
+    """Apply staged session draft edits to the MonoFS workspace."""
+    from app.agent import steve_draft
+
+    session_id = str(args.get("session_id", "")).strip()
+    draft = (
+        steve_draft.get_session_draft(session_id)
+        if session_id
+        else steve_draft.get_active_draft()
+    )
+    if draft is None or not draft.has_changes():
+        return "No staged draft changes to apply."
+    commit_message = str(args.get("commit_message", "")).strip()
+    push = _to_bool_flag(args.get("push"), default=False)
+    return _truncate(
+        await draft.apply_to_workspace(commit_message=commit_message, push=push)
+    )
+
+
+async def workspace_diff(args: dict) -> str:
+    from app.agent import steve_draft
+
+    path = str(args.get("path", "")).strip()
+    active_draft = steve_draft.get_active_draft()
+    draft_diff = ""
+    if active_draft is not None and active_draft.has_changes():
+        draft_diff = active_draft.compute_unified_diff(path)
+
+    cmd = ["diff"]
     if path:
         if headless_active():
             path = path.strip("/")
@@ -415,9 +597,19 @@ async def workspace_diff(args: dict) -> str:
                 return f"Error: {exc}"
         cmd.append(path)
     try:
-        return _truncate(await _run_session(cmd, timeout=SESSION_QUICK_TIMEOUT))
+        session_diff = await _run_session(cmd, timeout=SESSION_QUICK_TIMEOUT)
     except WorkspaceError as exc:
+        if draft_diff:
+            return _truncate(draft_diff)
+        if active_draft is not None:
+            return "(empty output)"
         return f"Error: {exc}"
+
+    if draft_diff:
+        if session_diff and session_diff != "(empty output)" and not session_diff.startswith("Error"):
+            return _truncate(f"{draft_diff}\n\n{session_diff}")
+        return _truncate(draft_diff)
+    return _truncate(session_diff)
 
 
 _SESSION_ACTIONS = {

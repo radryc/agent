@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "backend"))
@@ -88,6 +89,44 @@ class PersonaRegistryTest(unittest.TestCase):
             self.assertEqual(personas.persona_system_prompt("otto"), "custom otto prompt")
         finally:
             config._runtime_overrides.pop("system_prompt", None)
+
+
+class SteveEngineDefaultResolutionTest(unittest.IsolatedAsyncioTestCase):
+    def tearDown(self):
+        for key in ("steve_engine", "steve_llm_base_url", "steve_llm_api_key", "opencode_server_url"):
+            config._runtime_overrides.pop(key, None)
+
+    async def test_auto_defaults_to_native_harness_even_when_opencode_available(self):
+        config._runtime_overrides["steve_engine"] = ""
+        config._runtime_overrides["opencode_server_url"] = "http://opencode:54321"
+
+        with patch.object(
+            personas,
+            "_opencode_engine",
+            new=AsyncMock(return_value=personas.EngineStatus("opencode", "OpenCode", True, "ready")),
+        ) as mock_oc:
+            # Without external Steve API key -> resolves to local (native SteveHarness)
+            eng_local = await personas.resolve_engine("steve")
+            self.assertEqual(eng_local.id, "local")
+            mock_oc.assert_not_awaited()
+
+            # With external Steve API configured -> resolves to deepseek (native SteveHarness)
+            config._runtime_overrides["steve_llm_base_url"] = "https://api.deepseek.com"
+            config._runtime_overrides["steve_llm_api_key"] = "sk-test"
+            eng_ext = await personas.resolve_engine("steve")
+            self.assertEqual(eng_ext.id, "deepseek")
+            mock_oc.assert_not_awaited()
+
+    async def test_opencode_selected_only_when_explicitly_requested(self):
+        config._runtime_overrides["steve_engine"] = "opencode"
+        with patch.object(
+            personas,
+            "_opencode_engine",
+            new=AsyncMock(return_value=personas.EngineStatus("opencode", "OpenCode", True, "ready")),
+        ) as mock_oc:
+            eng = await personas.resolve_engine("steve")
+            self.assertEqual(eng.id, "opencode")
+            mock_oc.assert_awaited_once()
 
 
 if __name__ == "__main__":

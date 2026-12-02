@@ -31,6 +31,7 @@ class Session(SessionBase):
 class ChatRequest(BaseModel):
     message: str
     session_id: str | None = None
+    persona: str | None = None
 
 
 class ChatResponse(BaseModel):

@@ -5,16 +5,38 @@ import AgentAvatar from "./AgentAvatar";
 import { Sparkles, TriangleAlert } from "lucide-react";
 
 export default function ChatMessages() {
-  const { messages, isStreaming, streamContent, streamPersona, streamError, activePersona } =
-    useChatStore();
+  const {
+    messages,
+    isStreaming,
+    streamContent,
+    streamStartedAt,
+    streamTokenCount,
+    streamPersona,
+    streamError,
+    activePersona,
+  } = useChatStore();
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, streamContent]);
 
-  const emptyAvatar = activePersona === "steve" ? "steve" : "otto";
+  const isStevePinned = activePersona === "steve";
+  const emptyAvatar = isStevePinned ? "steve" : "otto";
   const streamingName = streamPersona === "steve" ? "Software Steve" : "Outage Otto";
+  const starterPrompts = isStevePinned
+    ? [
+        "List files in the workspace and summarize the architecture",
+        "Search the repo for a bug and stage a surgical fix",
+        "Write a clean Python or Go utility with unit tests",
+        "Create a Doctor dashboard JSON for partition monofs",
+      ]
+    : [
+        "Is everything up?",
+        "Fix the failing unit test",
+        "What's the API latency trend?",
+        "Refactor this function with tests",
+      ];
 
   // Empty state
   if (messages.length === 0 && !isStreaming) {
@@ -23,20 +45,16 @@ export default function ChatMessages() {
         <AgentAvatar size="lg" persona={emptyAvatar} />
         <div className="text-center">
           <h2 className="text-xl font-semibold text-gray-200 mb-2">
-            Welcome to Otto &amp; Steve
+            {isStevePinned ? "Software Steve — Chat & Coding Harness" : "Welcome to Otto & Steve"}
           </h2>
           <p className="text-sm text-gray-500 max-w-md">
-            Otto watches the infrastructure. Steve ships the code. Ask anything —
-            the right persona picks up based on context, or pin one from the sidebar.
+            {isStevePinned
+              ? "Chat directly for fast coding & architecture answers, or ask Steve to search, edit, verify, and stage diffs in the MonoFS workspace."
+              : "Otto watches the infrastructure. Steve ships the code. Ask anything — the right persona picks up based on context, or pin one above."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2 justify-center max-w-lg">
-          {[
-            "Is everything up?",
-            "Fix the failing unit test",
-            "What's the API latency trend?",
-            "Refactor this function with tests",
-          ].map((prompt) => (
+          {starterPrompts.map((prompt) => (
             <button
               key={prompt}
               onClick={() => useChatStore.getState().sendMessage(prompt)}
@@ -69,6 +87,8 @@ export default function ChatMessages() {
           }}
           isStreaming
           streamContent={streamContent}
+          streamStartedAt={streamStartedAt}
+          streamTokenCount={streamTokenCount}
           persona={streamPersona ?? undefined}
         />
       )}

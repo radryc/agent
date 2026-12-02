@@ -4,6 +4,7 @@ import { useChatStore } from "../../stores/chatStore";
 const TOOL_LABELS: Record<string, string> = {
   guardian_reconcile: "Reconcile partition",
   guardian_deploy_partition: "Deploy partition",
+  workspace_apply_draft: "Apply staged workspace changes",
   workspace_commit: "Commit workspace changes",
   workspace_push: "Push workspace commits",
 };

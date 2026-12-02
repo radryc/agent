@@ -140,8 +140,35 @@ export interface Verdict {
   otto_response?: string;
 }
 
+export interface SteveProposal {
+  files_changed?: string[];
+  unified_diff?: string;
+  validation_result?: string;
+  verification_command?: string;
+  harness_version?: string;
+  gate_triggers?: string[];
+  quote_repairs?: number;
+}
+
+export interface TurnStats {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  tokens_per_second?: number;
+  prompt_per_second?: number;
+  elapsed_ms?: number;
+  llm_ms?: number;
+  llm_calls?: number;
+  tool_calls?: number;
+  rounds?: number;
+  model?: string;
+  estimated?: boolean;
+}
+
 export interface MessageMetadata {
   verdict?: Verdict;
+  steve?: SteveProposal;
+  stats?: TurnStats;
 }
 
 export interface Message {
@@ -203,6 +230,7 @@ export interface ApprovalRequestEvent {
   tool:
     | "guardian_reconcile"
     | "guardian_deploy_partition"
+    | "workspace_apply_draft"
     | "workspace_commit"
     | "workspace_push";
   args: Record<string, unknown>;
@@ -219,6 +247,7 @@ export interface WSIncoming {
     | "persona"
     | "pong"
     | "verdict"
+    | "turn_stats"
     | "crew_step"
     | "approval_required"
     | "exec_output"
@@ -233,6 +262,8 @@ export interface WSIncoming {
   data?: string;
   session_id?: string;
   verdict?: Verdict;
+  stats?: TurnStats;
+  steve?: SteveProposal;
   exit_code?: number;
   cwd?: string;
   cols?: number;

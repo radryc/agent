@@ -34,20 +34,46 @@ router = APIRouter()
 @router.post("/api/chat", dependencies=[Depends(require_api_auth)])
 async def chat(req: ChatRequest):
     session_id = await ensure_session(req.session_id)
+    session = await session_mgr.get_session(session_id)
+    active_persona = (session or {}).get("active_persona")
+    persona_id, _reason = await resolve_persona(
+        requested=req.persona or "auto",
+        active_persona=active_persona,
+        message=req.message,
+    )
+    persona = get_persona(persona_id) or get_persona(DEFAULT_PERSONA_ID)
+    engine = await resolve_engine(persona.id)
+    await session_mgr.set_active_persona(session_id, persona.id)
+    processed = strip_mention(req.message) or req.message
+    profile = engine_profile(engine.id) if persona.id == "steve" else default_profile()
+
     captured_verdict: dict | None = None
+    captured_approval: dict | None = None
 
     async def _capture(event: dict) -> None:
-        nonlocal captured_verdict
+        nonlocal captured_verdict, captured_approval
         if isinstance(event, dict) and event.get("type") == "verdict":
             captured_verdict = event.get("verdict")
+        elif isinstance(event, dict) and event.get("type") == "approval_required":
+            captured_approval = event
 
-    result = await run_turn(req.message, session_id, emit=_capture)
+    result = await run_turn(
+        processed,
+        session_id,
+        persona_id=persona.id,
+        profile=profile,
+        emit=_capture,
+    )
     payload: dict = {
         "session_id": session_id,
+        "persona": persona.id,
+        "engine": engine.id,
         "message": {"role": "assistant", "content": result},
     }
     if captured_verdict is not None:
         payload["verdict"] = captured_verdict
+    if captured_approval is not None:
+        payload["approval_required"] = captured_approval
     return payload
 
 
@@ -337,14 +363,38 @@ async def _stream_opencode(send_json, user_message: str, session_id: str):
         await _stream_local(send_json, user_message, session_id, persona_id="steve")
         return
 
+    from app.agent.steve_harness import load_harness_spec
+    from app.llm.client import TurnStatsCollector
+
+    collector = TurnStatsCollector()
+    spec = load_harness_spec()
+    sys_prompt = persona_system_prompt("steve")
+    if spec.prompt_clauses:
+        clauses = "\n".join(f"- {c}" for c in spec.prompt_clauses)
+        sys_prompt += f"\n\nEvolved Harness Guidelines ({spec.version}):\n{clauses}"
+
     cwd = str(mount_root()) if fuse_mount_active() else None
+    chunks: list[str] = []
     async for chunk in run_opencode(
         user_message,
         session_id,
         cwd=cwd,
-        system_prompt=persona_system_prompt("steve"),
+        system_prompt=sys_prompt,
     ):
+        chunks.append(chunk)
         await send_json(
             {"type": "token", "data": chunk, "session_id": session_id}
+        )
+    full_text = "".join(chunks)
+    if full_text:
+        collector.ensure_fallback_from_text(
+            full_text, model=str(get_runtime("opencode_model") or "opencode")
+        )
+        await send_json(
+            {
+                "type": "turn_stats",
+                "stats": collector.snapshot(),
+                "session_id": session_id,
+            }
         )
     await send_json({"type": "done", "session_id": session_id})

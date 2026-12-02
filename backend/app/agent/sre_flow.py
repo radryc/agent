@@ -90,13 +90,28 @@ TOPOLOGY_TOOLS = {
 STEVE_FLOW_TOOLS = {
     "monofs_search",
     "monofs_status",
+    "monofs_refs",
     "workspace_status",
     "workspace_list",
     "workspace_read",
+    "workspace_edit",
     "workspace_write",
+    "workspace_grep",
+    "workspace_verify",
     "workspace_diff",
+    "strata_view_context",
+    "lb_edge_services",
+    "guardian_overview",
+    "guardian_partition_detail",
+    "guardian_asset_describe",
+    "guardian_catalog",
     "guardian_intent_plan",
     "guardian_partition_validate",
+    "doctor_logs_search",
+    "doctor_logql_schema",
+    "doctor_metrics_names",
+    "doctor_metrics_labels",
+    "doctor_metrics_query",
     "doctor_graph_validate",
 }
 
@@ -247,12 +262,25 @@ class PendingApproval:
     tool: str
     args: dict
     rationale: str
+    diff: str = ""
     created_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
 
 
 _pending_approvals: dict[str, PendingApproval] = {}
+
+
+def clear_session_approvals(session_id: str) -> int:
+    target = str(session_id or "").strip()
+    if not target:
+        return 0
+    to_remove = [
+        aid for aid, item in _pending_approvals.items() if item.session_id == target
+    ]
+    for aid in to_remove:
+        _pending_approvals.pop(aid, None)
+    return len(to_remove)
 
 
 def has_mutation_signal(message: str) -> bool:
@@ -572,7 +600,20 @@ async def _legacy_turn(
     async for chunk in stream:
         parts.append(chunk)
         await emit({"type": "token", "data": chunk, "session_id": session_id})
-    return "".join(parts)
+    full_text = "".join(parts)
+    from app.llm.client import get_active_turn_stats
+
+    collector = get_active_turn_stats()
+    if collector is not None and emit is not None:
+        collector.ensure_fallback_from_text(full_text)
+        await emit(
+            {
+                "type": "turn_stats",
+                "stats": collector.snapshot(),
+                "session_id": session_id,
+            }
+        )
+    return full_text
 
 
 async def _view_context(message: str) -> tuple[str, str | None]:
@@ -1663,6 +1704,8 @@ async def _run_steve(
     context: str,
     verdict: IncidentVerdict | None = None,
 ) -> tuple[str, SteveProposalReport]:
+    from app.agent import steve_harness
+
     extra = ""
     if verdict is not None:
         extra = (
@@ -1671,6 +1714,28 @@ async def _run_steve(
             f"{verdict.root_cause_partition}/{verdict.root_cause_service}\n"
             "Implement the smallest safe fix or improvement proposal."
         )
+
+    if runtime_bool("steve_harness_enabled", default=True):
+        raw_text, report, _trajectory = await steve_harness.run_steve_harness(
+            message=message + extra,
+            session_id=session_id,
+            profile=profile,
+            allowed=STEVE_FLOW_TOOLS,
+            emit=emit,
+            context=context,
+        )
+        text = raw_text.strip() or "No code change was produced."
+        if report.unified_diff.strip() and "```diff" not in text:
+            text += "\n\n### Proposed diff\n```diff\n" + report.unified_diff.strip() + "\n```"
+        if report.validation_result and report.validation_result not in {
+            "No files changed.",
+            "No deterministic validator applies to these files.",
+        }:
+            text += "\n\n### Validation\n```\n" + report.validation_result + "\n```"
+        if report.verification_command and report.files_changed:
+            text += "\n\n**Verify:** `" + report.verification_command + "`"
+        return text, report
+
     result = await run_specialist(
         agent_id="software_steve",
         system_prompt=STEVE_PROMPT,
@@ -1762,7 +1827,12 @@ def _mutation_request(message: str, partition: str) -> tuple[str, dict] | None:
 
 
 def _register_approval(
-    session_id: str, tool: str, args: dict, rationale: str
+    session_id: str,
+    tool: str,
+    args: dict,
+    rationale: str,
+    *,
+    diff: str = "",
 ) -> PendingApproval:
     approval = PendingApproval(
         id=uuid.uuid4().hex[:12],
@@ -1770,17 +1840,47 @@ def _register_approval(
         tool=tool,
         args={key: value for key, value in args.items() if key != "confirm"},
         rationale=rationale,
+        diff=(diff or "")[:16000],
     )
     _pending_approvals[approval.id] = approval
     return approval
 
 
-def _workspace_approval(
-    message: str, session_id: str, report: SteveProposalReport
+async def _workspace_approval(
+    message: str, session_id: str, report: SteveProposalReport | None
 ) -> PendingApproval | None:
-    """Request commit/push approval after Steve has produced a diff."""
+    """Request draft-apply or commit/push approval after Steve produces changes."""
+    from app.agent import steve_draft
+
     lowered = (message or "").lower()
-    if re.search(r"\bpush\b", lowered):
+    wants_push = bool(re.search(r"\bpush\b", lowered))
+    wants_commit = wants_push or bool(re.search(r"\bcommit\b", lowered))
+
+    if steve_draft.has_staged_changes(session_id):
+        draft = steve_draft.get_session_draft(session_id)
+        commit_msg = (message or "Apply approved workspace changes")[:200] if wants_commit else ""
+        if runtime_bool("auto_push_enabled", default=False) and draft is not None:
+            await draft.apply_to_workspace(commit_message=commit_msg, push=wants_push)
+            return None
+        files = report.files_changed if report else (draft.changed_files() if draft else [])
+        diff_text = report.unified_diff if report else (draft.compute_unified_diff() if draft else "")
+        return _register_approval(
+            session_id,
+            "workspace_apply_draft",
+            {
+                "session_id": session_id,
+                "files": files,
+                "commit_message": commit_msg,
+                "push": wants_push,
+            },
+            rationale=(
+                f"Steve staged {len(files)} file(s) in the session draft overlay. "
+                "Review the verified diff below and approve to write changes to the MonoFS workspace."
+            ),
+            diff=diff_text,
+        )
+
+    if wants_push:
         return _register_approval(
             session_id,
             "workspace_push",
@@ -1790,7 +1890,7 @@ def _workspace_approval(
                 "the overlay; approve to push upstream."
             ),
         )
-    if re.search(r"\bcommit\b", lowered) and report.files_changed:
+    if wants_commit and report and report.files_changed:
         return _register_approval(
             session_id,
             "workspace_commit",
@@ -1799,6 +1899,7 @@ def _workspace_approval(
                 "Steve produced a workspace diff. Approve to create a MonoFS "
                 "virtual commit; it stays local until pushed."
             ),
+            diff=report.unified_diff,
         )
     return None
 
@@ -1808,16 +1909,17 @@ async def _announce_approval(
 ) -> None:
     if emit is None:
         return
-    await emit(
-        {
-            "type": "approval_required",
-            "id": approval.id,
-            "tool": approval.tool,
-            "args": approval.args,
-            "rationale": approval.rationale,
-            "session_id": approval.session_id,
-        }
-    )
+    payload: dict = {
+        "type": "approval_required",
+        "id": approval.id,
+        "tool": approval.tool,
+        "args": approval.args,
+        "rationale": approval.rationale,
+        "session_id": approval.session_id,
+    }
+    if approval.diff:
+        payload["diff"] = approval.diff
+    await emit(payload)
 
 
 async def run_turn(
@@ -1830,6 +1932,39 @@ async def run_turn(
     force_route: str | None = None,
 ) -> str:
     """Run one interactive turn through the deterministic flow."""
+    from app.llm.client import bind_turn_stats, get_active_turn_stats
+
+    if get_active_turn_stats() is None:
+        with bind_turn_stats():
+            return await _run_turn_inner(
+                user_message,
+                session_id,
+                persona_id=persona_id,
+                profile=profile,
+                emit=emit,
+                force_route=force_route,
+            )
+    return await _run_turn_inner(
+        user_message,
+        session_id,
+        persona_id=persona_id,
+        profile=profile,
+        emit=emit,
+        force_route=force_route,
+    )
+
+
+async def _run_turn_inner(
+    user_message: str,
+    session_id: str,
+    *,
+    persona_id: str = "otto",
+    profile: str | None = None,
+    emit: EventSink | None = None,
+    force_route: str | None = None,
+) -> str:
+    from app.llm.client import get_active_turn_stats
+
     profile = profile or default_profile()
     if not runtime_bool("agent_flow_enabled", default=True):
         return await _legacy_turn(
@@ -1908,14 +2043,36 @@ async def run_turn(
             emit=emit,
             context=context,
         )
-        approval = _workspace_approval(user_message, session_id, report)
+        approval = await _workspace_approval(user_message, session_id, report)
         if approval is not None:
             text += (
                 f"\n\nApproval required before `{approval.tool}` runs. "
-                "Review the request in the approval card. Nothing has been committed or pushed."
+                "Review the request in the approval card. Nothing has been written to the workspace yet."
             )
-        await session_mgr.add_message(session_id, "assistant", text, persona="steve")
+        meta: dict = {}
+        if report is not None:
+            meta["steve"] = report.model_dump()
+        collector = get_active_turn_stats()
+        if collector is not None:
+            collector.ensure_fallback_from_text(text)
+            meta["stats"] = collector.snapshot()
+        await session_mgr.add_message(
+            session_id,
+            "assistant",
+            text,
+            persona="steve",
+            metadata=meta or None,
+        )
         await _emit_text(emit, text, session_id)
+        if emit is not None and "stats" in meta:
+            await emit(
+                {
+                    "type": "turn_stats",
+                    "stats": meta["stats"],
+                    "steve": meta.get("steve"),
+                    "session_id": session_id,
+                }
+            )
         if approval is not None:
             await _announce_approval(emit, approval)
         return text
@@ -1941,18 +2098,25 @@ async def run_turn(
             verdict=verdict,
         )
         text = f"{text}\n\n---\n\n## Software Steve\n{steve_text}"
-        approval = _workspace_approval(user_message, session_id, steve_report)
+        approval = await _workspace_approval(user_message, session_id, steve_report)
         if approval is not None:
             text += (
                 f"\n\nApproval required before `{approval.tool}` runs. "
                 "Review the request in the approval card."
             )
+    msg_meta: dict = {"verdict": verdict.model_dump()}
+    if steve_report is not None:
+        msg_meta["steve"] = steve_report.model_dump()
+    collector = get_active_turn_stats()
+    if collector is not None:
+        collector.ensure_fallback_from_text(text)
+        msg_meta["stats"] = collector.snapshot()
     await session_mgr.add_message(
         session_id,
         "assistant",
         text,
         persona="otto",
-        metadata={"verdict": verdict.model_dump()},
+        metadata=msg_meta,
     )
     if emit is not None:
         await emit(
@@ -1963,6 +2127,15 @@ async def run_turn(
             }
         )
     await _emit_text(emit, text, session_id)
+    if emit is not None and "stats" in msg_meta:
+        await emit(
+            {
+                "type": "turn_stats",
+                "stats": msg_meta["stats"],
+                "steve": msg_meta.get("steve"),
+                "session_id": session_id,
+            }
+        )
     if approval is not None:
         await _announce_approval(emit, approval)
     logger.info(
@@ -2003,26 +2176,44 @@ async def resolve_approval(
             "session_id": request_session,
         }
     _pending_approvals.pop(approval_id, None)
+    is_steve_tool = approval.tool.startswith("workspace_")
+    target_persona = "steve" if is_steve_tool else "otto"
     if not approved:
-        text = f"Rejected `{approval.tool}`. No state was changed."
-        await session_mgr.add_message(approval.session_id, "assistant", text, persona="otto")
+        if approval.tool == "workspace_apply_draft":
+            from app.agent import steve_draft
+
+            discarded = steve_draft.discard_session_draft(approval.session_id)
+            text = (
+                f"Rejected `{approval.tool}` ({discarded} staged file(s) discarded). "
+                "No workspace state was changed."
+            )
+        else:
+            text = f"Rejected `{approval.tool}`. No state was changed."
+        await session_mgr.add_message(
+            approval.session_id, "assistant", text, persona=target_persona
+        )
         return {"approved": False, "text": text, "session_id": approval.session_id}
 
     tool = approval.tool
     args = dict(approval.args)
+    if tool == "workspace_apply_draft":
+        args["session_id"] = approval.session_id
     args["confirm"] = True
     skill = get_skill(tool)
     if skill is None:
         text = f"Unknown mutation tool `{tool}`."
         return {"approved": False, "text": text, "session_id": approval.session_id}
 
-    await emit_step(None, "outage_otto", "outage_otto.execute", "started")
+    exec_agent = "software_steve" if is_steve_tool else "outage_otto"
+    await emit_step(None, exec_agent, f"{exec_agent}.execute", "started")
     result = await execute_tool(tool, args)
     text = (
         f"Approved and executed `{tool}`.\n\n"
         f"Result:\n```\n{result[:4000]}\n```"
     )
-    await session_mgr.add_message(approval.session_id, "assistant", text, persona="otto")
+    await session_mgr.add_message(
+        approval.session_id, "assistant", text, persona=target_persona
+    )
     return {
         "approved": True,
         "text": text,
