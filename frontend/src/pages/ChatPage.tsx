@@ -35,8 +35,10 @@ export default function ChatPage() {
     activeSessionId,
     activeAgent,
     activePersona,
+    setActivePersona,
     streamPersona,
     streamEngine,
+    lastTurnStats,
     sessions,
     switchSession,
     createSession,
@@ -253,9 +255,36 @@ export default function ChatPage() {
         )}
         <span className="text-gray-700">|</span>
         <span className="text-gray-500">Persona</span>
-        <span className="text-accent-purple font-medium">{personaLabel}</span>
-        {streamEngine && activePersona === "auto" && streamPersona && (
-          <span className="text-gray-600 text-[10px]">{streamEngine}</span>
+        <div className="flex items-center gap-0.5 rounded border border-dark-600 bg-dark-900/60 p-0.5">
+          {(["auto", "otto", "steve"] as const).map((p) => {
+            const selected = activePersona === p;
+            const activeStyle =
+              p === "steve"
+                ? "bg-purple-500/20 text-purple-300"
+                : "bg-dark-600 text-accent-blue";
+            return (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setActivePersona(p)}
+                title={
+                  p === "steve"
+                    ? "Pin Software Steve as main chat & coding harness"
+                    : p === "otto"
+                      ? "Pin Outage Otto for SRE diagnostics"
+                      : `Auto-route (${personaLabel})`
+                }
+                className={`rounded px-1.5 py-0.5 text-[10px] font-medium capitalize transition-colors ${
+                  selected ? activeStyle : "text-gray-500 hover:text-gray-300"
+                }`}
+              >
+                {p === "auto" && streamPersona ? `auto (${personaLabel})` : p}
+              </button>
+            );
+          })}
+        </div>
+        {streamEngine && (
+          <span className="hidden md:inline text-gray-600 text-[10px]">{streamEngine}</span>
         )}
         <span className="text-gray-700">|</span>
         <span className="text-gray-500">View</span>
@@ -292,6 +321,34 @@ export default function ChatPage() {
             <span className="flex items-center gap-1.5 text-accent-cyan">
               <span className="w-1.5 h-1.5 rounded-full bg-accent-cyan animate-pulse" />
               Streaming
+            </span>
+          </>
+        )}
+        {!isStreaming && lastTurnStats && mode !== "terminal" && (
+          <>
+            <span className="hidden lg:inline text-gray-700">|</span>
+            <span
+              className="hidden lg:inline-flex items-center gap-2 font-mono text-[10px] text-gray-400"
+              title="Last turn generation telemetry"
+            >
+              {lastTurnStats.tokens_per_second ? (
+                <span className="text-emerald-400/90">
+                  {lastTurnStats.tokens_per_second.toFixed(1)} tok/s
+                </span>
+              ) : null}
+              {lastTurnStats.completion_tokens ? (
+                <span>
+                  {lastTurnStats.estimated ? "~" : ""}
+                  {lastTurnStats.completion_tokens} tok
+                </span>
+              ) : null}
+              {lastTurnStats.elapsed_ms !== undefined ? (
+                <span className="text-gray-500">
+                  {lastTurnStats.elapsed_ms < 1000
+                    ? `${lastTurnStats.elapsed_ms}ms`
+                    : `${(lastTurnStats.elapsed_ms / 1000).toFixed(2)}s`}
+                </span>
+              ) : null}
             </span>
           </>
         )}

@@ -27,16 +27,16 @@ STEVE_DEFAULT_PROMPT = (
     "You live in the codebase: you read it, reason about it, change it, and ship it. "
     "Otto is the SRE persona who watches infrastructure; you own the software.\n\n"
     "How You Work:\n"
-    "- Evidence first: locate code with monofs_search before proposing changes.\n"
-    "- Read the surrounding code with workspace_read before editing anything.\n"
-    "- Make focused, minimal edits with workspace_write; explain why each change is needed.\n"
-    "- Show your work: run workspace_diff after editing and summarize the change surface.\n"
+    "- Evidence first: locate code with monofs_search or workspace_grep before proposing changes.\n"
+    "- Read the surrounding code with workspace_read(line_numbers=true) before editing anything.\n"
+    "- Prefer surgical edits with workspace_edit(path, old_str, new_str) on existing files; use workspace_write for new files.\n"
+    "- Run workspace_verify() and workspace_diff() after editing to validate syntax/schemas and summarize the change surface.\n"
     "- Verify when possible; if you cannot run a build, state exactly what should be run.\n"
     "- Keep answers concise, technical, and actionable. No filler.\n\n"
-    "Workspace (MonoFS mount):\n"
-    "- The writable workspace is a MonoFS mount; edits accumulate in a local overlay until committed.\n"
-    "- Workflow: workspace_status -> monofs_search -> workspace_read -> workspace_write -> "
-    "workspace_diff -> workspace_commit -> workspace_push.\n"
+    "Workspace (MonoFS mount & staged draft):\n"
+    "- During coding turns, edits stage safely in a session draft overlay until approved.\n"
+    "- Workflow: workspace_status -> monofs_search/workspace_grep -> workspace_read -> "
+    "workspace_edit/workspace_write -> workspace_verify -> workspace_diff -> approval -> workspace_commit -> workspace_push.\n"
     "- Commit and push only after explicit approval (or when autonomous push is enabled).\n"
     "- Deployment and production infrastructure changes are Otto's lane; hand those off instead "
     "of reaching for Guardian tools.\n\n"
@@ -146,12 +146,16 @@ STEVE_TOOL_NAMES: tuple[str, ...] = (
     "monofs_search",
     "monofs_status",
     "monofs_refs",
-    # workspace (RW coding workflow, MonoFS mount)
+    # workspace (RW coding workflow, MonoFS mount + staged draft)
     "workspace_status",
     "workspace_list",
     "workspace_read",
+    "workspace_edit",
     "workspace_write",
+    "workspace_grep",
+    "workspace_verify",
     "workspace_diff",
+    "workspace_apply_draft",
     "workspace_session",
     "workspace_commit",
     "workspace_push",
@@ -308,8 +312,9 @@ async def _opencode_engine() -> EngineStatus:
 async def resolve_engine(persona_id: str) -> EngineStatus:
     """Resolve which engine answers for a persona.
 
-    Otto always runs on the local model. Steve follows STEVE_ENGINE when set,
-    otherwise auto-detects with priority OpenCode -> DeepSeek -> local.
+    Otto always runs on the active default profile. Steve defaults to the built-in
+    SteveHarness (External Coding API -> local/default profile); the external
+    OpenCode sidecar is used only when explicitly selected via ``steve_engine=opencode``.
     """
     persona = get_persona(persona_id) or _PERSONAS[DEFAULT_PERSONA_ID]
     if persona.id != "steve":
@@ -321,7 +326,9 @@ async def resolve_engine(persona_id: str) -> EngineStatus:
     if requested and requested in {name.lower() for name in provider_profiles()}:
         requested = f"provider:{requested}"
 
-    opencode = await _opencode_engine()
+    if requested == "opencode":
+        return await _opencode_engine()
+
     deepseek = _deepseek_engine()
     local = _local_engine()
 
@@ -332,17 +339,14 @@ async def resolve_engine(persona_id: str) -> EngineStatus:
             profile_available(requested),
             f"Named provider profile {requested}",
         )
-    if requested == "opencode":
-        return opencode
     if requested == "deepseek":
         return deepseek
     if requested == "local":
         return local
 
-    # Auto: first available in priority order, local as final fallback.
-    for engine in (opencode, deepseek):
-        if engine.available:
-            return engine
+    # Auto: run native SteveHarness on External Coding API when configured, else local.
+    if deepseek.available:
+        return deepseek
     return local
 
 

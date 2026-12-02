@@ -33,9 +33,13 @@ async def get_session(session_id: str):
 
 @router.delete("/{session_id}")
 async def delete_session(session_id: str):
+    from app.agent import sre_flow, steve_draft
+
     ok = await session_mgr.delete_session(session_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Session not found")
+    steve_draft.discard_session_draft(session_id)
+    sre_flow.clear_session_approvals(session_id)
     return {"ok": True}
 
 

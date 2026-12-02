@@ -18,6 +18,7 @@ from app.llm.client import (
     chat_completion,
     default_profile,
     fallback_ready,
+    get_active_turn_stats,
     hybrid_after_rounds,
     hybrid_enabled,
     max_tool_rounds,
@@ -605,7 +606,14 @@ async def run_agent_turn(
             metric_value=metric_value,
             partition_hint=partition_hint,
         )
-        await session_mgr.add_message(session_id, "assistant", result, persona=persona.id)
+        collector = get_active_turn_stats()
+        meta = None
+        if collector is not None:
+            collector.ensure_fallback_from_text(result)
+            meta = {"stats": collector.snapshot()}
+        await session_mgr.add_message(
+            session_id, "assistant", result, persona=persona.id, metadata=meta
+        )
         return result
 
     return _stream_tool_loop(
@@ -810,11 +818,23 @@ async def _stream_tool_loop(
             for chunk in _text_chunks(response):
                 yield chunk
             if response:
-                await session_mgr.add_message(session_id, "assistant", response, persona=persona_id)
+                collector = get_active_turn_stats()
+                meta = None
+                if collector is not None:
+                    collector.rounds = max(collector.rounds, round_num + 1)
+                    collector.ensure_fallback_from_text(response)
+                    meta = {"stats": collector.snapshot()}
+                await session_mgr.add_message(
+                    session_id, "assistant", response, persona=persona_id, metadata=meta
+                )
             return
 
         # Execute every call in this completion, not just the first one.
         used_tools = True
+        collector = get_active_turn_stats()
+        if collector is not None:
+            collector.rounds = max(collector.rounds, round_num + 1)
+            collector.tool_calls += len(tool_calls)
         results: list[tuple[str, str]] = []
         status_lines: list[str] = []
         for tool_call in tool_calls:
@@ -874,7 +894,14 @@ async def _stream_tool_loop(
     final = await chat_completion(working_messages, stream=False, profile=active_profile)
     yield final
     if final:
-        await session_mgr.add_message(session_id, "assistant", final, persona=persona_id)
+        collector = get_active_turn_stats()
+        meta = None
+        if collector is not None:
+            collector.ensure_fallback_from_text(final)
+            meta = {"stats": collector.snapshot()}
+        await session_mgr.add_message(
+            session_id, "assistant", final, persona=persona_id, metadata=meta
+        )
 
 
 async def ensure_session(session_id: str | None) -> str:

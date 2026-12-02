@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import logging
-from typing import Any, AsyncIterator
+import time
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator, Iterator
 from urllib.parse import urlsplit
 
 import httpx
@@ -17,6 +21,163 @@ _clients: dict[tuple[str, str], httpx.AsyncClient] = {}
 
 _DEFAULT_CHAT_PATH = "/v1/chat/completions"
 _DEFAULT_MODELS_PATH = "/v1/models"
+
+
+@dataclass
+class TurnStatsCollector:
+    """Per-turn LLM token, speed (tok/s), and latency accumulator (llama.cpp WebUI style)."""
+
+    started_at: float = field(default_factory=time.perf_counter)
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    llm_ms: float = 0.0
+    prompt_ms: float = 0.0
+    llm_calls: int = 0
+    tool_calls: int = 0
+    rounds: int = 0
+    model: str = ""
+    estimated: bool = False
+    _last_tps_hint: float = 0.0
+
+    def record_call(
+        self,
+        *,
+        model: str = "",
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        total_tokens: int = 0,
+        call_ms: float = 0.0,
+        predicted_ms: float = 0.0,
+        prompt_ms: float = 0.0,
+        predicted_per_second: float = 0.0,
+        content_text: str = "",
+        messages: list[dict] | None = None,
+    ) -> None:
+        self.llm_calls += 1
+        if model:
+            self.model = model
+
+        has_exact_completion = completion_tokens > 0
+        if not has_exact_completion and content_text:
+            completion_tokens = max(1, (len(content_text) + 3) // 4)
+            self.estimated = True
+        if prompt_tokens <= 0 and messages:
+            approx_chars = sum(
+                len(str(m.get("content") or ""))
+                for m in messages
+                if isinstance(m, dict)
+            )
+            if approx_chars > 0:
+                prompt_tokens = max(1, (approx_chars + 3) // 4)
+                self.estimated = True
+
+        self.prompt_tokens += max(0, int(prompt_tokens))
+        self.completion_tokens += max(0, int(completion_tokens))
+        if total_tokens > 0:
+            self.total_tokens += int(total_tokens)
+        else:
+            self.total_tokens = self.prompt_tokens + self.completion_tokens
+
+        gen_ms = predicted_ms if predicted_ms > 0 else call_ms
+        self.llm_ms += max(0.0, float(gen_ms))
+        if prompt_ms > 0:
+            self.prompt_ms += float(prompt_ms)
+        if predicted_per_second > 0:
+            self._last_tps_hint = float(predicted_per_second)
+
+    def ensure_fallback_from_text(self, text: str, *, model: str = "") -> None:
+        """Populate fallback token estimate when chat_completion was mocked or bypassed."""
+        if model and not self.model:
+            self.model = model
+        if self.completion_tokens == 0 and text:
+            self.completion_tokens = max(1, (len(text) + 3) // 4)
+            self.total_tokens = self.prompt_tokens + self.completion_tokens
+            self.estimated = True
+
+    def snapshot(self, *, elapsed_ms: float | None = None) -> dict[str, Any]:
+        wall_ms = (
+            float(elapsed_ms)
+            if elapsed_ms is not None
+            else max(1.0, (time.perf_counter() - self.started_at) * 1000.0)
+        )
+        gen_ms = self.llm_ms if self.llm_ms > 0 else wall_ms
+        if self.llm_calls == 1 and self._last_tps_hint > 0:
+            tps = round(self._last_tps_hint, 1)
+        elif gen_ms > 0 and self.completion_tokens > 0:
+            tps = round(self.completion_tokens / (gen_ms / 1000.0), 1)
+        else:
+            tps = 0.0
+
+        prompt_tps = (
+            round(self.prompt_tokens / (self.prompt_ms / 1000.0), 1)
+            if self.prompt_ms > 0 and self.prompt_tokens > 0
+            else None
+        )
+        out: dict[str, Any] = {
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens or (self.prompt_tokens + self.completion_tokens),
+            "tokens_per_second": tps,
+            "elapsed_ms": round(wall_ms),
+            "llm_ms": round(self.llm_ms) if self.llm_ms > 0 else round(wall_ms),
+            "llm_calls": self.llm_calls,
+            "tool_calls": self.tool_calls,
+            "rounds": self.rounds,
+            "model": self.model,
+            "estimated": self.estimated,
+        }
+        if prompt_tps is not None:
+            out["prompt_per_second"] = prompt_tps
+        return out
+
+
+_active_turn_stats: contextvars.ContextVar[TurnStatsCollector | None] = (
+    contextvars.ContextVar("lagent_active_turn_stats", default=None)
+)
+
+
+def get_active_turn_stats() -> TurnStatsCollector | None:
+    return _active_turn_stats.get()
+
+
+@contextlib.contextmanager
+def bind_turn_stats(
+    collector: TurnStatsCollector | None = None,
+) -> Iterator[TurnStatsCollector]:
+    target = collector or TurnStatsCollector()
+    token = _active_turn_stats.set(target)
+    try:
+        yield target
+    finally:
+        _active_turn_stats.reset(token)
+
+
+def _extract_usage_and_timings(data: dict[str, Any]) -> dict[str, float | int]:
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
+    prompt_tokens = int(
+        usage.get("prompt_tokens")
+        or timings.get("prompt_n")
+        or 0
+    )
+    completion_tokens = int(
+        usage.get("completion_tokens")
+        or timings.get("predicted_n")
+        or 0
+    )
+    total_tokens = int(usage.get("total_tokens") or 0)
+    predicted_ms = float(timings.get("predicted_ms") or 0.0)
+    prompt_ms = float(timings.get("prompt_ms") or 0.0)
+    predicted_per_second = float(timings.get("predicted_per_second") or 0.0)
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+        "predicted_ms": predicted_ms,
+        "prompt_ms": prompt_ms,
+        "predicted_per_second": predicted_per_second,
+    }
 
 # Execution modes for the LLM backend. See settings.llm_mode.
 LLM_MODE_LOCAL = "local"
@@ -440,37 +601,124 @@ async def chat_completion(
         payload["grammar"] = grammar
 
     if not stream:
+        t0 = time.perf_counter()
         resp = await client.post(config["chat_path"], json=payload)
+        call_ms = (time.perf_counter() - t0) * 1000.0
         resp.raise_for_status()
         data = resp.json()
         message = (data.get("choices") or [{}])[0].get("message") or {}
         content = message.get("content")
         if content is None:
             content = message.get("reasoning_content") or ""
-        return str(content)
+        text_out = str(content)
+        collector = get_active_turn_stats()
+        if collector is not None and isinstance(data, dict):
+            parsed = _extract_usage_and_timings(data)
+            collector.record_call(
+                model=str(data.get("model") or config.get("model") or ""),
+                prompt_tokens=int(parsed["prompt_tokens"]),
+                completion_tokens=int(parsed["completion_tokens"]),
+                total_tokens=int(parsed["total_tokens"]),
+                call_ms=call_ms,
+                predicted_ms=float(parsed["predicted_ms"]),
+                prompt_ms=float(parsed["prompt_ms"]),
+                predicted_per_second=float(parsed["predicted_per_second"]),
+                content_text=text_out,
+                messages=outgoing_messages,
+            )
+        return text_out
 
-    return _stream_tokens(client, config["chat_path"], payload)
+    return _stream_tokens(
+        client,
+        config["chat_path"],
+        payload,
+        model_hint=str(config.get("model") or ""),
+        messages=outgoing_messages,
+    )
 
 
 async def _stream_tokens(
-    client: httpx.AsyncClient, chat_path: str, payload: dict
+    client: httpx.AsyncClient,
+    chat_path: str,
+    payload: dict,
+    *,
+    model_hint: str = "",
+    messages: list[dict] | None = None,
 ) -> AsyncIterator[str]:
-    async with client.stream("POST", chat_path, json=payload) as resp:
-        resp.raise_for_status()
-        async for line in resp.aiter_lines():
-            if not line.startswith("data: "):
-                continue
-            data_str = line[6:]
-            if data_str.strip() == "[DONE]":
-                return
-            try:
-                chunk = json.loads(data_str)
-                delta = chunk["choices"][0].get("delta", {})
-                content = delta.get("content")
-                if content:
-                    yield content
-            except (json.JSONDecodeError, KeyError, IndexError):
-                continue
+    collector = get_active_turn_stats()
+    stream_payload = dict(payload)
+    # Request usage/timings chunk on local llama.cpp when streaming
+    if collector is not None and not is_external_llm_url(str(client.base_url)):
+        stream_payload.setdefault("stream_options", {"include_usage": True})
+
+    t0 = time.perf_counter()
+    first_token_at: float | None = None
+    streamed_parts: list[str] = []
+    usage_meta: dict[str, float | int] = {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "predicted_ms": 0.0,
+        "prompt_ms": 0.0,
+        "predicted_per_second": 0.0,
+    }
+    resolved_model = model_hint
+
+    try:
+        async with client.stream("POST", chat_path, json=stream_payload) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line.startswith("data: "):
+                    continue
+                data_str = line[6:]
+                if data_str.strip() == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data_str)
+                    if isinstance(chunk, dict):
+                        if chunk.get("model"):
+                            resolved_model = str(chunk["model"])
+                        if "usage" in chunk or "timings" in chunk:
+                            parsed = _extract_usage_and_timings(chunk)
+                            for k, v in parsed.items():
+                                if v:
+                                    usage_meta[k] = v
+                        choices = chunk.get("choices") or []
+                        if choices:
+                            delta = choices[0].get("delta", {})
+                            content = delta.get("content")
+                            if content:
+                                if first_token_at is None:
+                                    first_token_at = time.perf_counter()
+                                streamed_parts.append(content)
+                                yield content
+                except (json.JSONDecodeError, KeyError, IndexError, TypeError):
+                    continue
+    finally:
+        if collector is not None and (streamed_parts or usage_meta["completion_tokens"]):
+            end_t = time.perf_counter()
+            total_ms = (end_t - t0) * 1000.0
+            gen_ms = (
+                float(usage_meta["predicted_ms"])
+                if usage_meta["predicted_ms"]
+                else (
+                    (end_t - first_token_at) * 1000.0
+                    if first_token_at is not None and (end_t - first_token_at) > 0.005
+                    else total_ms
+                )
+            )
+            collector.record_call(
+                model=resolved_model,
+                prompt_tokens=int(usage_meta["prompt_tokens"]),
+                completion_tokens=int(usage_meta["completion_tokens"]),
+                total_tokens=int(usage_meta["total_tokens"]),
+                call_ms=total_ms,
+                predicted_ms=gen_ms,
+                prompt_ms=float(usage_meta["prompt_ms"]),
+                predicted_per_second=float(usage_meta["predicted_per_second"]),
+                content_text="".join(streamed_parts),
+                messages=messages,
+            )
 
 
 async def check_health() -> bool:

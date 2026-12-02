@@ -51,6 +51,12 @@ export interface AgentSettings {
   steve_llm_api_key_set?: boolean;
   steve_llm_api_key_masked?: string;
   steve_system_prompt: string;
+  steve_harness_enabled: boolean;
+  steve_max_rounds: number;
+  steve_interlock_enabled: boolean;
+  steve_verify_exec_enabled: boolean;
+  steve_harness_path?: string;
+  steve_sim_path?: string;
   auto_switch_enabled: boolean;
   auto_push_enabled: boolean;
   agent_flow_enabled: boolean;
@@ -188,6 +194,88 @@ export interface AgentModelsResponse {
     providers: ProviderInfo[];
   };
   known_providers: ProviderInfo[];
+}
+
+export interface SIMAttemptSummary {
+  round: number;
+  sample: string;
+  accepted: boolean;
+  backfilled?: boolean;
+  what: string;
+  rationale?: string;
+  files?: string;
+  predicted: string[];
+  fixed: string[];
+  missed: string[];
+  passed?: number;
+  total?: number;
+  domain?: string;
+  policy_model: string;
+  benchmark?: string;
+  timestamp?: string;
+}
+
+export interface SIMProblemSummary {
+  id: string;
+  name: string;
+  opened_round: number;
+  attempts: SIMAttemptSummary[];
+}
+
+export interface SIMCarriedFrom {
+  arm?: string;
+  domain?: string;
+  policy_model?: string;
+  into?: string;
+}
+
+export interface SteveHarnessStatusResponse {
+  harness: {
+    version: string;
+    parent_version: string;
+    created_at: string;
+    evolved_with_model: string;
+    evolved_on_domain: string;
+    max_rounds: number;
+    head_chars: number;
+    tail_chars: number;
+    budget_reminder_ratio: number;
+    enable_quote_repair: boolean;
+    enable_placeholder_guard: boolean;
+    interlock_enabled: boolean;
+    max_gate_rejections: number;
+    require_evidence_before_complete: boolean;
+    require_read_before_edit: boolean;
+    require_verify_after_edit: boolean;
+    require_diff_before_complete: boolean;
+    enable_contract_quality_notice: boolean;
+    prompt_clauses: string[];
+    contract_checklist: string[];
+  };
+  sim: {
+    problem_count: number;
+    attempt_count: number;
+    accepted_count: number;
+    carried_from: SIMCarriedFrom | null;
+    aliases: Record<string, string>;
+    problems: SIMProblemSummary[];
+  };
+  runtime_telemetry: {
+    turns_total: number;
+    quote_repairs_succeeded: number;
+    gate_rejections_by_kind: Record<string, number>;
+    verify_runs: number;
+    verify_failures_caught: number;
+    by_model: Record<
+      string,
+      {
+        turns: number;
+        quote_repairs: number;
+        gate_rejections: number;
+        verify_failures: number;
+      }
+    >;
+  };
 }
 
 const BASE = "";
@@ -387,4 +475,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  steveHarnessStatus: () =>
+    request<SteveHarnessStatusResponse>("/api/agent/steve/harness"),
+
+  resetSteveHarness: () =>
+    request<{
+      ok: boolean;
+      harness: SteveHarnessStatusResponse["harness"];
+      sim: SteveHarnessStatusResponse["sim"];
+    }>("/api/agent/steve/harness/reset", { method: "POST" }),
 };

@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends
 
 from app.agent.opencode import is_opencode_available, list_opencode_models, list_opencode_providers
 from app.agent.personas import list_personas, resolve_engine
+from app.agent import sim_memory
+from app.agent import steve_harness
 from app.agent.workspace import workspace_snapshot
 from app.llm.client import (
     available_profiles,
@@ -18,7 +20,7 @@ from app.llm.client import (
 )
 from app.llm.presets import LLM_MODEL_PRESETS
 from app.config import get_runtime, runtime_bool
-from app.auth.api_auth import require_api_auth
+from app.auth.api_auth import require_admin_auth, require_api_auth
 
 logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_api_auth)])
@@ -149,3 +151,30 @@ async def agent_models():
         result["opencode"]["providers"] = oc_providers
 
     return result
+
+
+@router.get("/api/agent/steve/harness")
+async def get_steve_harness_status():
+    """Return Software Steve's active HarnessSpec, SIM record summary, and runtime counters."""
+    spec = steve_harness.load_harness_spec()
+    record = sim_memory.load_sim_record()
+    return {
+        "harness": spec.model_dump(),
+        "sim": sim_memory.sim_summary(record),
+        "runtime_telemetry": sim_memory.get_runtime_telemetry_snapshot(),
+    }
+
+
+@router.post(
+    "/api/agent/steve/harness/reset",
+    dependencies=[Depends(require_admin_auth)],
+)
+async def reset_steve_harness():
+    """Reset HarnessSpec to seed-v1 while preserving SIM improvement history (§F.6)."""
+    spec = steve_harness.reset_harness_spec_to_seed()
+    record = sim_memory.load_sim_record()
+    return {
+        "ok": True,
+        "harness": spec.model_dump(),
+        "sim": sim_memory.sim_summary(record),
+    }

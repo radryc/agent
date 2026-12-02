@@ -23,6 +23,8 @@ import httpx
 
 from app.config import get_runtime, runtime_bool, settings
 from app.agent import graph_validation
+from app.agent import steve_draft
+from app.agent import steve_verify
 from app.agent import workspace as workspace_tools
 from app.auth.oidc import oidc
 from app.security.tls import httpx_client_kwargs
@@ -2592,7 +2594,20 @@ async def _tool_doctor_graph_validate(args: dict) -> str:
         if content is not None and str(content).strip():
             document = graph_validation.parse_text(str(content), fmt)
         elif path:
-            if workspace_tools.headless_active() and not Path(path).is_absolute():
+            active_draft = steve_draft.get_active_draft()
+            draft_text: str | None = None
+            if active_draft is not None:
+                try:
+                    rel_p = active_draft.normalize_rel_path(path)
+                    entry = active_draft.entries.get(rel_p)
+                    if entry is not None and not entry.deleted:
+                        draft_text = entry.content
+                        label = rel_p
+                except Exception:
+                    draft_text = None
+            if draft_text is not None:
+                document = graph_validation.parse_text(draft_text, fmt or Path(path).suffix)
+            elif workspace_tools.headless_active() and not Path(path).is_absolute():
                 try:
                     response = await workspace_tools._socket_fs_call("read", path=path)
                     data = base64.b64decode(response.get("content") or b"")
@@ -3439,13 +3454,70 @@ register(Skill(
 
 register(Skill(
     name="workspace_read", category="workspace",
-    description="Read a text file from the MonoFS workspace. Use before editing to understand surrounding code.",
+    description="Read a text file from the MonoFS workspace (or staged draft). Use before editing to understand surrounding code; supports line ranges and line numbers.",
     parameters={
         "path": "File path relative to the workspace root",
+        "start_line": "Optional 1-based start line",
+        "end_line": "Optional 1-based inclusive end line",
+        "line_numbers": "Include line numbers in output (true/false, default false)",
         "max_bytes": "Optional read cap (default 120000)",
     },
     status_prefix="Reading workspace file",
     handler=workspace_tools.workspace_read,
+))
+
+register(Skill(
+    name="workspace_edit", category="workspace",
+    description="Surgically replace an exact text block in a workspace file (stages into session draft during Steve turns). Prefer over workspace_write when modifying existing files.",
+    parameters={
+        "path": "File path relative to the workspace root",
+        "old_str": "Exact existing text block to replace (include 2-3 surrounding context lines for uniqueness)",
+        "new_str": "Replacement text block",
+        "replace_all": "Replace every occurrence instead of requiring a unique match (default false)",
+    },
+    status_prefix="Editing workspace file",
+    mutating=True,
+    handler=workspace_tools.workspace_edit,
+))
+
+register(Skill(
+    name="workspace_grep", category="workspace",
+    description="Search across staged draft edits and local workspace files by text or regex. Sees uncommitted overlay changes that remote monofs_search cannot.",
+    parameters={
+        "query": "Literal string or regex pattern",
+        "path": "Optional file or directory filter relative to workspace root",
+        "file_pattern": "Optional glob filter (e.g. '*.py', '*.go', '*.tsx')",
+        "regex": "Treat query as regex (default false)",
+        "case_sensitive": "Case-sensitive search (default false)",
+        "max_results": "Maximum matches to return (default 30)",
+    },
+    status_prefix="Searching workspace & draft overlay",
+    handler=workspace_tools.workspace_grep,
+))
+
+register(Skill(
+    name="workspace_verify", category="workspace",
+    description="Validate staged and workspace files: AST/syntax checks, placeholder/conflict guards, JSON/YAML parsing, Doctor graph/dashboard schemas, Guardian partition bundles, and optional test suite.",
+    parameters={
+        "path": "Optional file path relative to workspace root (default: all staged draft files)",
+        "suite": "auto | syntax | graph | guardian | tests (default auto)",
+    },
+    status_prefix="Verifying workspace changes",
+    handler=steve_verify.workspace_verify,
+))
+
+register(Skill(
+    name="workspace_apply_draft", category="workspace",
+    description="Flush approved staged draft edits to the MonoFS workspace, with optional commit and push.",
+    parameters={
+        "commit_message": "Optional MonoFS commit message after applying files",
+        "push": "Push commit upstream after applying (default false)",
+        "confirm": "Required for mutating tools. Set true after user approval.",
+    },
+    status_prefix="Applying staged workspace changes",
+    mutating=True,
+    auto_confirm_key="auto_push_enabled",
+    handler=workspace_tools.workspace_apply_draft,
 ))
 
 # Writes are sandboxed to the local MonoFS overlay (via workspace._resolve_path)
@@ -3529,8 +3601,12 @@ async def _execute_tool_impl(
         return f"Error: unknown tool '{name}'. Available tools: {', '.join(sorted(_skills.keys()))}"
     if skill.handler is None:
         return f"Error: tool '{name}' has no handler"
+    in_draft_stage = (
+        name in {"workspace_write", "workspace_edit"}
+        and steve_draft.get_active_draft() is not None
+    )
     auto_confirmed = bool(skill.auto_confirm_key) and runtime_bool(skill.auto_confirm_key)
-    if skill.mutating and not auto_confirmed and not _is_mutation_confirmed(args):
+    if skill.mutating and not in_draft_stage and not auto_confirmed and not _is_mutation_confirmed(args):
         return (
             f"Error: tool '{name}' mutates system state.\n"
             "1) First provide a proposal/plan to the user.\n"

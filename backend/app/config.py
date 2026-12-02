@@ -95,9 +95,10 @@ class Settings(BaseSettings):
     # Select one with profile="provider:<name>".
     llm_providers_json: str = ""
 
-    # Steve persona (software engineering agent). Engine auto-detect order is
-    # OpenCode -> DeepSeek -> local Gemma unless STEVE_ENGINE forces one.
-    steve_engine: str = ""  # "", "auto", "opencode", "deepseek", "local"
+    # Steve persona (software engineering agent). Auto-detect uses Steve's native
+    # coding harness (External API -> local model); OpenCode sidecar is opt-in via
+    # STEVE_ENGINE=opencode.
+    steve_engine: str = ""  # "", "auto", "deepseek", "local", "opencode", or "provider:<name>"
     # External Steve engine is opt-in: only AGENT_STEVE_LLM_BASE_URL enables it.
     steve_llm_base_url: str = Field(
         default="",
@@ -106,6 +107,13 @@ class Settings(BaseSettings):
     steve_llm_model: str = "deepseek-chat"
     steve_llm_api_key: str = ""
     steve_system_prompt: str = ""
+    # Steve executable coding harness & Self-Improvement Memory (SIM / CRSI)
+    steve_harness_enabled: bool = True
+    steve_max_rounds: int = 10
+    steve_interlock_enabled: bool = True
+    steve_verify_exec_enabled: bool = False
+    steve_harness_path: str = "/data/steve_harness.json"
+    steve_sim_path: str = "/data/steve_sim.json"
 
     # Persona switching
     auto_switch_enabled: bool = True
@@ -330,6 +338,12 @@ def get_all_runtime_settings() -> dict:
         "steve_llm_model": settings.steve_llm_model,
         "steve_llm_api_key": settings.steve_llm_api_key,
         "steve_system_prompt": settings.steve_system_prompt,
+        "steve_harness_enabled": settings.steve_harness_enabled,
+        "steve_max_rounds": settings.steve_max_rounds,
+        "steve_interlock_enabled": settings.steve_interlock_enabled,
+        "steve_verify_exec_enabled": settings.steve_verify_exec_enabled,
+        "steve_harness_path": settings.steve_harness_path,
+        "steve_sim_path": settings.steve_sim_path,
         "auto_switch_enabled": settings.auto_switch_enabled,
         "auto_push_enabled": settings.auto_push_enabled,
         "agent_flow_enabled": settings.agent_flow_enabled,

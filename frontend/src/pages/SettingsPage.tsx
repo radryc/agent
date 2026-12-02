@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, AgentSettings, AgentModelsResponse, AuthStatus, DeviceLoginStart, PersonaStatus } from "../api/client";
+import { api, AgentSettings, AgentModelsResponse, AuthStatus, DeviceLoginStart, PersonaStatus, SteveHarnessStatusResponse } from "../api/client";
 import AgentAvatar from "../components/chat/AgentAvatar";
-import { Activity, Cpu, Server, Save, Bot, KeyRound, Terminal, RefreshCw, Code2, FolderCode, Zap, ShieldCheck, LogIn, LogOut, ExternalLink } from "lucide-react";
+import { Activity, Cpu, Server, Save, Bot, KeyRound, Terminal, RefreshCw, Code2, FolderCode, Zap, ShieldCheck, LogIn, LogOut, ExternalLink, RotateCcw } from "lucide-react";
 
 export default function SettingsPage() {
   const [health, setHealth] = useState<{ status: string; llm: string; version: string } | null>(null);
@@ -9,6 +9,8 @@ export default function SettingsPage() {
   const [settings, setSettings] = useState<AgentSettings | null>(null);
   const [models, setModels] = useState<AgentModelsResponse | null>(null);
   const [personas, setPersonas] = useState<PersonaStatus[]>([]);
+  const [steveHarness, setSteveHarness] = useState<SteveHarnessStatusResponse | null>(null);
+  const [resettingHarness, setResettingHarness] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -22,8 +24,36 @@ export default function SettingsPage() {
     api.agentInfo().then((a) => setAgentModel(a.model)).catch(() => {});
     api.getSettings().then(setSettings).catch(() => {});
     api.agentStatus().then((s) => setPersonas(s.personas)).catch(() => {});
+    api.steveHarnessStatus().then(setSteveHarness).catch(() => {});
     api.authStatus().then(setAuthStatus).catch(() => {});
     refreshModels();
+  }
+
+  async function handleResetSteveHarness() {
+    setResettingHarness(true);
+    try {
+      const res = await api.resetSteveHarness();
+      setSteveHarness((prev) =>
+        prev
+          ? { ...prev, harness: res.harness, sim: res.sim }
+          : {
+              harness: res.harness,
+              sim: res.sim,
+              runtime_telemetry: {
+                turns_total: 0,
+                quote_repairs_succeeded: 0,
+                gate_rejections_by_kind: {},
+                verify_runs: 0,
+                verify_failures_caught: 0,
+                by_model: {},
+              },
+            }
+      );
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setResettingHarness(false);
+    }
   }
 
   useEffect(() => { loadData(); }, []);
@@ -405,8 +435,7 @@ export default function SettingsPage() {
               onChange={(e) => update("steve_engine", e.target.value)}
               className="w-full rounded-lg bg-dark-700 border border-dark-600 px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-accent-purple"
             >
-              <option value="">Auto — OpenCode → External API → Local</option>
-              <option value="opencode">OpenCode server</option>
+              <option value="">Auto — Steve Harness (External API → Local)</option>
               <option value="deepseek">External API (OpenAI-compatible / DeepSeek)</option>
               <option value="local">Local model (shared with Otto)</option>
               {models?.profiles
@@ -414,6 +443,7 @@ export default function SettingsPage() {
                 .map((p) => (
                   <option key={p.id} value={p.id}>{p.label}</option>
                 ))}
+              <option value="opencode">OpenCode sidecar (external SDK, opt-in)</option>
             </select>
             <p className="text-xs text-gray-600">
               Detected:{" "}
@@ -540,6 +570,174 @@ export default function SettingsPage() {
                 </span>
               </span>
             </label>
+          </div>
+
+          {/* Coding Harness & Self-Improvement Memory (SIM) */}
+          <div className="rounded-lg bg-dark-700 border border-dark-600 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-gray-200">
+                  Coding Harness &amp; Self-Improvement Memory (SIM)
+                </h3>
+                <span className="rounded-full border border-purple-500/40 bg-purple-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-purple-300">
+                  {steveHarness?.harness.version ?? "seed-v1"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetSteveHarness}
+                disabled={resettingHarness || steveHarness?.harness.version === "seed-v1"}
+                className="flex items-center gap-1.5 rounded-lg border border-dark-500 bg-dark-800 px-2.5 py-1 text-xs text-gray-300 hover:border-purple-500/50 hover:text-purple-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                title="Reset active HarnessSpec to seed-v1 while preserving SIM problem history"
+              >
+                <RotateCcw size={12} className={resettingHarness ? "animate-spin" : ""} />
+                Reset to Seed (seed-v1)
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings?.steve_harness_enabled ?? true}
+                  onChange={(e) => update("steve_harness_enabled", e.target.checked)}
+                  style={{ accentColor: "var(--color-accent-purple, #9333ea)" }}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="text-xs font-medium text-gray-200">Staged coding harness</span>
+                  <span className="block text-[11px] text-gray-500">
+                    Multi-round draft staging, surgical edits, and quote-repair parser.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings?.steve_interlock_enabled ?? true}
+                  onChange={(e) => update("steve_interlock_enabled", e.target.checked)}
+                  style={{ accentColor: "var(--color-accent-purple, #9333ea)" }}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="text-xs font-medium text-gray-200">Execution-gating interlock</span>
+                  <span className="block text-[11px] text-gray-500">
+                    Enforces read-before-edit, post-edit verify, and clean diff before completion.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings?.steve_verify_exec_enabled ?? false}
+                  onChange={(e) => update("steve_verify_exec_enabled", e.target.checked)}
+                  style={{ accentColor: "var(--color-accent-purple, #9333ea)" }}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="text-xs font-medium text-gray-200">Allowlist test runner</span>
+                  <span className="block text-[11px] text-gray-500">
+                    Allow <code>workspace_verify</code> to run sandboxed unittest/pytest/go test commands.
+                  </span>
+                </span>
+              </label>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] text-gray-500 uppercase tracking-wide">
+                  Max harness rounds (3–20)
+                </label>
+                <input
+                  type="number"
+                  min={3}
+                  max={20}
+                  value={settings?.steve_max_rounds ?? 12}
+                  onChange={(e) =>
+                    update(
+                      "steve_max_rounds",
+                      Math.max(3, Math.min(20, parseInt(e.target.value || "12", 10)))
+                    )
+                  }
+                  className="w-full rounded-lg bg-dark-800 border border-dark-600 px-3 py-1.5 text-xs text-gray-200 focus:outline-none focus:border-accent-purple"
+                />
+              </div>
+            </div>
+
+            {steveHarness && (
+              <div className="flex flex-wrap items-center gap-3 border-t border-dark-600 pt-3 text-[11px] text-gray-400">
+                <span>
+                  Turns: <code className="text-gray-200">{steveHarness.runtime_telemetry.turns_total}</code>
+                </span>
+                <span>
+                  Quote repairs: <code className="text-purple-300">{steveHarness.runtime_telemetry.quote_repairs_succeeded}</code>
+                </span>
+                <span>
+                  Verify runs: <code className="text-gray-200">{steveHarness.runtime_telemetry.verify_runs}</code>
+                </span>
+                <span>
+                  Failures caught: <code className="text-amber-300">{steveHarness.runtime_telemetry.verify_failures_caught}</code>
+                </span>
+              </div>
+            )}
+
+            <details className="rounded-lg border border-dark-600 bg-dark-800/70 px-3 py-2">
+              <summary className="flex cursor-pointer items-center justify-between text-xs font-medium text-gray-300 hover:text-gray-100">
+                <span>
+                  Self-Improvement Memory ({steveHarness?.sim.problem_count ?? 0} problems ·{" "}
+                  {steveHarness?.sim.accepted_count ?? 0} accepted attempts)
+                </span>
+                {steveHarness?.sim.carried_from && (
+                  <span className="rounded bg-purple-500/15 px-1.5 py-0.5 font-mono text-[10px] text-purple-300">
+                    carried from{" "}
+                    {steveHarness.sim.carried_from.policy_model ||
+                      steveHarness.sim.carried_from.arm ||
+                      "prior stage"}
+                  </span>
+                )}
+              </summary>
+              <div className="mt-2 space-y-2 border-t border-dark-600 pt-2">
+                {!steveHarness || steveHarness.sim.problems.length === 0 ? (
+                  <p className="text-[11px] text-gray-500">
+                    No SIM entries recorded yet. Run <code>python scripts/run_steve_crsi.py</code> to
+                    evolve Steve&apos;s harness on the Strata benchmark.
+                  </p>
+                ) : (
+                  steveHarness.sim.problems.map((prob) => (
+                    <div
+                      key={prob.id}
+                      className="rounded border border-dark-600 bg-dark-900/60 p-2 text-[11px]"
+                    >
+                      <div className="flex items-center gap-2 font-semibold text-gray-200">
+                        <span className="font-mono text-purple-300">{prob.id}</span>
+                        <span>{prob.name}</span>
+                        <span className="ml-auto font-mono text-[10px] text-gray-500">
+                          r{prob.opened_round}
+                        </span>
+                      </div>
+                      {prob.attempts.length > 0 && (
+                        <div className="mt-1.5 space-y-1 border-t border-dark-700 pt-1 font-mono text-[10px] text-gray-400">
+                          {prob.attempts.map((att, idx) => (
+                            <div key={`${att.round}-${att.sample}-${idx}`} className="flex flex-wrap items-center gap-2">
+                              <span className={att.accepted ? "text-emerald-400" : "text-amber-400"}>
+                                r{att.round}:{att.sample} {att.accepted ? "accepted" : "rejected"}
+                              </span>
+                              {att.policy_model && (
+                                <span className="text-gray-500">[{att.policy_model}]</span>
+                              )}
+                              <span>
+                                fixed {att.fixed.length}/{att.predicted.length}
+                              </span>
+                              <span className="truncate text-gray-300">{att.what}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </details>
           </div>
 
           {/* MonoFS workspace */}

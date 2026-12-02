@@ -10,6 +10,8 @@ import type {
   CrewStepEvent,
   ApprovalRequestEvent,
   Verdict,
+  TurnStats,
+  SteveProposal,
 } from "../types";
 import { ChatWebSocket } from "../api/websocket";
 import { api } from "../api/client";
@@ -20,8 +22,13 @@ interface ChatState {
   messages: Message[];
   isStreaming: boolean;
   streamContent: string;
+  streamStartedAt: number | null;
+  streamTokenCount: number;
   /** Structured verdict emitted during the current diagnostic turn. */
   pendingVerdict: Verdict | null;
+  pendingStats: TurnStats | null;
+  pendingSteve: SteveProposal | null;
+  lastTurnStats: TurnStats | null;
   /** Last stream failure, surfaced in the chat instead of silently dropping the turn. */
   streamError: string | null;
   ws: ChatWebSocket | null;
@@ -69,7 +76,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messages: [],
   isStreaming: false,
   streamContent: "",
+  streamStartedAt: null,
+  streamTokenCount: 0,
   pendingVerdict: null,
+  pendingStats: null,
+  pendingSteve: null,
+  lastTurnStats: null,
   streamError: null,
   ws: null,
   agentConnected: false,
@@ -150,32 +162,79 @@ export const useChatStore = create<ChatState>((set, get) => ({
         set({ pendingVerdict: msg.verdict });
       }
 
+      if (msg.type === "turn_stats" && msg.stats) {
+        set({
+          pendingStats: msg.stats,
+          lastTurnStats: msg.stats,
+          pendingSteve: msg.steve ?? get().pendingSteve,
+        });
+      }
+
       if (msg.type === "token" && msg.data) {
-        set((s) => ({ streamContent: s.streamContent + msg.data }));
+        const addedTokens = Math.max(1, Math.ceil(msg.data.length / 4));
+        set((s) => ({
+          streamContent: s.streamContent + msg.data,
+          streamTokenCount: s.streamTokenCount + addedTokens,
+        }));
       }
 
       if (msg.type === "done") {
-        const content = get().streamContent;
-        const verdict = get().pendingVerdict;
+        const current = get();
+        const content = current.streamContent;
+        const verdict = current.pendingVerdict;
+        const steve = current.pendingSteve;
+        let stats = current.pendingStats;
+        if (!stats && content && current.streamStartedAt !== null) {
+          const elapsedMs = Math.max(1, Math.round(performance.now() - current.streamStartedAt));
+          const compTokens = current.streamTokenCount || Math.max(1, Math.ceil(content.length / 4));
+          stats = {
+            completion_tokens: compTokens,
+            total_tokens: compTokens,
+            tokens_per_second: Math.round((compTokens / (elapsedMs / 1000)) * 10) / 10,
+            elapsed_ms: elapsedMs,
+            estimated: true,
+          };
+        }
         if (content) {
+          const hasMeta = Boolean(verdict || steve || stats);
           const assistantMsg: Message = {
             id: crypto.randomUUID(),
             session_id: msg.session_id || state.activeSessionId || "",
             role: "assistant",
             content,
-            persona: get().streamPersona,
-            metadata: verdict ? { verdict } : undefined,
+            persona: current.streamPersona,
+            metadata: hasMeta
+              ? {
+                  ...(verdict ? { verdict } : {}),
+                  ...(steve ? { steve } : {}),
+                  ...(stats ? { stats } : {}),
+                }
+              : undefined,
             created_at: new Date().toISOString(),
           };
           set((s) => ({
             messages: [...s.messages, assistantMsg],
             isStreaming: false,
             streamContent: "",
+            streamStartedAt: null,
+            streamTokenCount: 0,
             pendingVerdict: null,
+            pendingStats: null,
+            pendingSteve: null,
+            lastTurnStats: stats ?? s.lastTurnStats,
             streamError: null,
           }));
         } else {
-          set({ isStreaming: false, streamContent: "", pendingVerdict: null, streamError: null });
+          set({
+            isStreaming: false,
+            streamContent: "",
+            streamStartedAt: null,
+            streamTokenCount: 0,
+            pendingVerdict: null,
+            pendingStats: null,
+            pendingSteve: null,
+            streamError: null,
+          });
         }
       }
 
@@ -340,12 +399,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
         metadata: (m.metadata as Message["metadata"]) ?? null,
         created_at: m.created_at,
       }));
+      const lastWithStats = [...messages]
+        .reverse()
+        .find((m) => m.role === "assistant" && m.metadata?.stats)?.metadata?.stats ?? null;
       set({
         activeSessionId: id,
         messages,
         isStreaming: false,
         streamContent: "",
+        streamStartedAt: null,
+        streamTokenCount: 0,
         pendingVerdict: null,
+        pendingStats: null,
+        pendingSteve: null,
+        lastTurnStats: lastWithStats,
         streamError: null,
         streamPersona: null,
         streamEngine: null,
@@ -416,7 +483,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       messages: [...s.messages, userMsg],
       isStreaming: true,
       streamContent: "",
+      streamStartedAt: performance.now(),
+      streamTokenCount: 0,
       pendingVerdict: null,
+      pendingStats: null,
+      pendingSteve: null,
       streamError: null,
       streamPersona: null,
       activeCrewSteps: [],
