@@ -613,16 +613,16 @@ async def workspace_diff(args: dict) -> str:
 
 
 _SESSION_ACTIONS = {
-    "start": ("start", []),
-    "add": ("add", ["paths"]),
-    "rm": ("rm", ["paths"]),
-    "discard": ("discard", []),
-    "log": ("log", []),
-    "refs": ("refs", []),
-    "status": ("status", []),
-    "branch_show": ("branch", ["show"]),
-    "branch_create": ("branch", ["create", "name"]),
-    "branch_switch": ("branch", ["switch", "name"]),
+    "start": ("start", [], []),
+    "add": ("add", [], ["paths"]),
+    "rm": ("rm", [], ["paths"]),
+    "discard": ("discard", [], []),
+    "log": ("log", [], []),
+    "refs": ("refs", [], []),
+    "status": ("status", [], []),
+    "branch_show": ("branch", ["show"], []),
+    "branch_create": ("branch", ["create"], ["name"]),
+    "branch_switch": ("branch", ["switch"], ["name"]),
 }
 
 
@@ -636,8 +636,8 @@ async def workspace_session(args: dict) -> str:
             "Ask the user for approval, then re-run with confirm=true."
         )
 
-    subcommand, required = _SESSION_ACTIONS[action]
-    cmd = [subcommand]
+    subcommand, literals, required = _SESSION_ACTIONS[action]
+    cmd = [subcommand, *literals]
     for field in required:
         value = str(args.get(field, "")).strip()
         if not value:
