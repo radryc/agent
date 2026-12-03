@@ -855,20 +855,3 @@ def _migrate_nightwatch_schema_sync(conn) -> None:
                 conn.exec_driver_sql(ddl)
         except Exception:  # pragma: no cover - defensive
             pass
-
-    @staticmethod
-    def _improvement_dict(row: ImprovementRow) -> dict:
-        return {
-            "id": row.id,
-            "incident_id": row.incident_id,
-            "title": row.title,
-            "category": row.category,
-            "rationale": row.rationale,
-            "proposed_change": row.proposed_change,
-            "target": row.target,
-            "confidence": row.confidence,
-            "status": row.status,
-            "session_id": row.session_id,
-            "created_at": _iso(row.created_at),
-            "updated_at": _iso(row.updated_at),
-        }

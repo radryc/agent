@@ -970,13 +970,14 @@ def _parse_slo_impacts(slos: list[dict]) -> list[SLOImpact]:
                 return float(val) if val is not None else None
             except (TypeError, ValueError):
                 return None
+        objective = _flt(slo.get("objective"))
         impacts.append(
             SLOImpact(
                 slo_id=str(slo.get("id") or slo.get("slo_id") or ""),
                 name=str(slo.get("name") or slo.get("id") or ""),
                 service=str(slo.get("service") or ""),
                 status=state or "unknown",
-                objective=float(slo.get("objective") or 99.0),
+                objective=99.0 if objective is None else objective,
                 current_sli=_flt(status_obj.get("sli") or status_obj.get("currentSli") or slo.get("current_sli")),
                 budget_remaining=_flt(
                     status_obj.get("budgetRemaining")
