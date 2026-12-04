@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useChatStore } from "../../stores/chatStore";
 import AgentSwitch from "./AgentSwitch";
 import AgentAvatar from "../chat/AgentAvatar";
-import { Plus, Trash2, Settings, MessageSquare, Moon, X, Pencil, LayoutDashboard } from "lucide-react";
+import { Plus, Trash2, Settings, MessageSquare, Moon, X, Pencil, LayoutDashboard, Bell } from "lucide-react";
 import type { PersonaType } from "../../types";
 
 interface SidebarProps {
@@ -127,6 +127,42 @@ export default function Sidebar({ onClose }: SidebarProps) {
           <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300">
             shadow
           </span>
+        </button>
+      </div>
+
+      {/* Incidents */}
+      <div className="px-3 pb-2">
+        <button
+          onClick={() => {
+            navigate("/incidents");
+            onClose();
+          }}
+          className={`flex items-center gap-2 w-full rounded-lg px-3 py-2 text-sm transition-colors ${
+            location.pathname.startsWith("/incidents")
+              ? "bg-dark-600 text-gray-100"
+              : "text-gray-400 hover:bg-dark-700 hover:text-gray-200"
+          }`}
+        >
+          <Bell size={14} />
+          <span className="flex-1 text-left">Incidents</span>
+        </button>
+      </div>
+
+      {/* Sessions overview */}
+      <div className="px-3 pb-2">
+        <button
+          onClick={() => {
+            navigate("/sessions");
+            onClose();
+          }}
+          className={`flex items-center gap-2 w-full rounded-lg px-3 py-2 text-sm transition-colors ${
+            location.pathname.startsWith("/sessions")
+              ? "bg-dark-600 text-gray-100"
+              : "text-gray-400 hover:bg-dark-700 hover:text-gray-200"
+          }`}
+        >
+          <MessageSquare size={14} />
+          <span className="flex-1 text-left">Sessions</span>
         </button>
       </div>
 

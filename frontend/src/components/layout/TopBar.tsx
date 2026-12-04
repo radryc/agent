@@ -6,8 +6,11 @@ import ThemePicker from "./ThemePicker";
 
 const TITLES: Record<string, string> = {
   "/": "Home",
+  "/dashboard": "Mission Control",
   "/chat": "Chat",
   "/nightwatch": "Nightwatch",
+  "/incidents": "Incidents",
+  "/sessions": "Sessions",
   "/settings": "Settings",
 };
 

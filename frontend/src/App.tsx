@@ -7,6 +7,8 @@ import SettingsPage from "./pages/SettingsPage";
 import LandingPage from "./pages/LandingPage";
 import EmbedPage from "./pages/EmbedPage";
 import NightwatchPage from "./pages/NightwatchPage";
+import IncidentsPage from "./pages/IncidentsPage";
+import SessionsPage from "./pages/SessionsPage";
 
 export default function App() {
   return (
@@ -28,6 +30,8 @@ export default function App() {
           <Route path="/chat" element={<ChatPage />} />
           <Route path="/chat/:sessionId" element={<ChatPage />} />
           <Route path="/nightwatch" element={<NightwatchPage />} />
+          <Route path="/incidents" element={<IncidentsPage />} />
+          <Route path="/sessions" element={<SessionsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

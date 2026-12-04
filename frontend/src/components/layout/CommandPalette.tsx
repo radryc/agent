@@ -26,8 +26,11 @@ export default function CommandPalette() {
     };
     const items: Command[] = [
       { group: "Go to", label: "Agent home", hint: "/", run: go("/") },
+      { group: "Go to", label: "Mission Control", hint: "/dashboard", run: go("/dashboard") },
       { group: "Go to", label: "New chat", hint: "/chat", run: go("/chat") },
       { group: "Go to", label: "Nightwatch", hint: "/nightwatch", run: go("/nightwatch") },
+      { group: "Go to", label: "Incidents", hint: "/incidents", run: go("/incidents") },
+      { group: "Go to", label: "Sessions", hint: "/sessions", run: go("/sessions") },
       { group: "Go to", label: "Settings", hint: "/settings", run: go("/settings") },
     ];
     for (const session of sessions) {
