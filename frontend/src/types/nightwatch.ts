@@ -170,6 +170,7 @@ export interface NightwatchAssignment {
 export interface NightwatchIncidentsResponse {
   available: boolean;
   incidents: NightwatchIncident[];
+  last_error?: string;
 }
 
 export interface NightwatchActivityResponse {

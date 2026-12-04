@@ -1,6 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { MessageSquare, Plus, RefreshCw, Wrench } from "lucide-react";
+import { api } from "../api/client";
+import type { Session } from "../types";
 import { useChatStore } from "../stores/chatStore";
 
 function formatDateTime(value: string | null | undefined): string {
@@ -11,12 +13,27 @@ function formatDateTime(value: string | null | undefined): string {
 }
 
 export default function SessionsPage() {
-  const { sessions, loadSessions, createSession } = useChatStore();
+  const { sessions, createSession } = useChatStore();
   const navigate = useNavigate();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const list = await api.listSessions();
+      useChatStore.setState({ sessions: list as Session[] });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load sessions");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    void loadSessions();
-  }, [loadSessions]);
+    void load();
+  }, []);
 
   const sorted = [...sessions].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
   const otto = sessions.filter((session) => (session.active_persona ?? "auto") !== "steve").length;
@@ -42,7 +59,7 @@ export default function SessionsPage() {
           </div>
           <div className="flex items-center gap-2">
             <span className="s-badge">{sessions.length} sessions</span>
-            <button type="button" className="s-btn s-btn-secondary" onClick={() => void loadSessions()}>
+            <button type="button" className="s-btn s-btn-secondary" onClick={() => void load()}>
               <RefreshCw size={14} /> Refresh
             </button>
             <button type="button" className="s-btn s-btn-primary" onClick={() => void newChat()}>
@@ -50,6 +67,12 @@ export default function SessionsPage() {
             </button>
           </div>
         </div>
+
+        {error && (
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            {error}
+          </div>
+        )}
 
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="s-card">
@@ -81,7 +104,9 @@ export default function SessionsPage() {
               <h2 className="s-card__title">Sessions</h2>
               <span className="s-badge">{sorted.length}</span>
             </div>
-            {sorted.length === 0 ? (
+            {loading ? (
+              <p className="s-empty">Loading sessions…</p>
+            ) : sorted.length === 0 ? (
               <p className="s-empty">No sessions yet. Start a new chat to create one.</p>
             ) : (
               <div className="s-table-wrap">
