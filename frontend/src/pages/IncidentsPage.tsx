@@ -45,6 +45,14 @@ export default function IncidentsPage() {
     setError("");
     try {
       const result = await api.nightwatchIncidents({ limit: 100 });
+      if (result.available === false) {
+        setIncidents([]);
+        setError(
+          result.last_error ||
+            "Nightwatch is not configured or unavailable. Set NIGHTWATCH_URL and deploy the nightwatch partition."
+        );
+        return;
+      }
       setIncidents(result.incidents || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load incidents");
