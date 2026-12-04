@@ -21,7 +21,7 @@ export default function LandingPage() {
         </div>
         <div className="mb-8 flex flex-col items-center justify-center gap-6 sm:flex-row">
           <video
-            src="/otto.mp4"
+            src={`${import.meta.env.BASE_URL}otto.mp4`}
             autoPlay
             loop
             muted
@@ -29,7 +29,7 @@ export default function LandingPage() {
             className="h-52 w-52 rounded-3xl border border-dark-500/80 object-cover shadow-[0_0_0_1px_rgba(59,130,246,0.12),0_20px_80px_rgba(0,0,0,0.5)]"
           />
           <video
-            src="/steve.mp4"
+            src={`${import.meta.env.BASE_URL}steve.mp4`}
             autoPlay
             loop
             muted

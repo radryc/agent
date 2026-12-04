@@ -19,16 +19,18 @@ const sizes = {
   lg: "w-14 h-14 text-xl",
 };
 
+const BASE = import.meta.env.BASE_URL;
+
 const ASSETS: Record<AvatarPersona, { video?: string; poster?: string; still?: string }> = {
   otto: {
-    video: "/otto.mp4",
-    poster: "/otto-poster.jpg",
-    still: "/otto-avatar.jpg",
+    video: `${BASE}otto.mp4`,
+    poster: `${BASE}otto-poster.jpg`,
+    still: `${BASE}otto-avatar.jpg`,
   },
   steve: {
-    video: "/steve.mp4",
-    poster: "/steve-avatar.jpg",
-    still: "/steve-avatar.jpg",
+    video: `${BASE}steve.mp4`,
+    poster: `${BASE}steve-avatar.jpg`,
+    still: `${BASE}steve-avatar.jpg`,
   },
 };
 

@@ -11,8 +11,13 @@ import IncidentsPage from "./pages/IncidentsPage";
 import SessionsPage from "./pages/SessionsPage";
 
 export default function App() {
+  // The production build is served from "/", while embedded demo builds are
+  // served from a sub-path such as "/demo/agent/". BrowserRouter needs the
+  // matching basename so in-app links stay inside the embedded app.
+  const basename = import.meta.env.BASE_URL.replace(/\/$/, "") || "/";
+
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={basename}>
       <Routes>
         {/* The embed drawer is used inside Doctor, Guardian, and MonoFS. It
             must render without an interactive SSO gate; the backend still
