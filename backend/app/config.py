@@ -25,7 +25,7 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173",
         "http://127.0.0.1:8080",
     ]
-    llm_base_url: str = "http://llm:8080"
+    llm_base_url: str = "http://llm:8095"
     agent_name: str = "StrataDev"
     agent_system_prompt: str = (
         "You are Strata developer helper.\n\n"
@@ -200,6 +200,16 @@ class Settings(BaseSettings):
     otel_metric_export_interval_ms: int = 15000
 
     guardian_url: str = "http://host.docker.internal:8090"
+    # Internal Guardian M2M token. The UI enforces access policy on the
+    # /api/m2m/* endpoints; a user-scoped OIDC token is not enough for the
+    # machine overview/partition reads used by the agent and Nightwatch.
+    guardian_internal_token: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "GUARDIAN_INTERNAL_TOKEN",
+            "GUARDIAN_ACCESS_POLICY_TOKEN",
+        ),
+    )
     # Doctor query API. Defaults to the in-cluster doctor-query service; the
     # docker-compose deployment overrides this with DOCTOR_QUERY_URL.
     doctor_query_url: str = (

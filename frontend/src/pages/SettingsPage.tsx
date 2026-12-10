@@ -235,8 +235,8 @@ export default function SettingsPage() {
               <label className="block text-xs text-gray-500 uppercase tracking-wide">Local Endpoint</label>
               <input
                 type="text"
-                placeholder="http://llm:8080"
-                value={settings?.llm_base_url ?? "http://llm:8080"}
+                placeholder="http://llm:8095"
+                value={settings?.llm_base_url ?? "http://llm:8095"}
                 onChange={(e) => update("llm_base_url", e.target.value)}
                 className="w-full rounded-lg bg-dark-700 border border-dark-600 px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-accent-blue"
               />

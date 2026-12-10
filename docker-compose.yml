@@ -13,10 +13,11 @@ services:
       context: ./llm
     container_name: lagent-llm
     ports:
-      - "18080:8080"
+      - "18085:8095"
     volumes:
       - llm-models:/models
     environment:
+      - LLM_PORT=${LLM_PORT:-8095}
       - MODEL_PRESET=${MODEL_PRESET:-}
       - MODEL_REPO=${MODEL_REPO:-unsloth/gemma-4-E4B-it-GGUF}
       - MODEL_FILE=${MODEL_FILE:-gemma-4-E4B-it-Q4_K_M.gguf}
@@ -28,7 +29,7 @@ services:
       - REASONING_FORMAT=${REASONING_FORMAT:-deepseek}
       - EXTRA_ARGS=${EXTRA_ARGS:-}
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:${LLM_PORT:-8095}/health"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -63,7 +64,7 @@ services:
       # local (default) | external | hybrid. "external" makes every LLM call
       # go to the fallback/provider below; the local model is never called.
       LLM_MODE: ${LLM_MODE:-local}
-      LLM_BASE_URL: http://llm:8080
+      LLM_BASE_URL: http://llm:${LLM_PORT:-8095}
       LLM_MODEL: ${LLM_MODEL:-gemma-4-E4B-it}
       LLM_API_KEY: ${LLM_API_KEY:-}
       # Grammar-constrained tool calls (llama.cpp GBNF) + hybrid escalation.

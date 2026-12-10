@@ -21,6 +21,6 @@ RUN chmod +x /entrypoint.sh
 
 USER llama
 
-EXPOSE 8080
+EXPOSE 8095
 
 ENTRYPOINT ["/entrypoint.sh"]

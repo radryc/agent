@@ -48,7 +48,10 @@ hf_hub_download(
     echo "==> Model downloaded to ${MODEL_PATH}"
 fi
 
-echo "==> Starting llama-cpp server with ${MODEL_FILE} ..."
+# Keep this off 8080: the MonoFS router owns :8080 in the demo/kind stack.
+LLM_PORT="${LLM_PORT:-8095}"
+
+echo "==> Starting llama-cpp server with ${MODEL_FILE} on :${LLM_PORT} ..."
 
 # Ensure runtime can locate llama shared libraries regardless of loader defaults.
 export LD_LIBRARY_PATH="/app:/usr/local/lib:${LD_LIBRARY_PATH:-}"
@@ -70,7 +73,7 @@ fi
 exec /app/llama-server \
     --model "$MODEL_PATH" \
     --host 0.0.0.0 \
-    --port 8080 \
+    --port "${LLM_PORT}" \
     --ctx-size "${CTX_SIZE:-32768}" \
     --n-gpu-layers "${N_GPU_LAYERS:-99}" \
     --threads "${THREADS:-4}" \

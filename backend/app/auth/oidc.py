@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import logging
+import os
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -328,6 +329,20 @@ class OIDCTokenProvider:
     async def auth_headers(self) -> dict[str, str]:
         token = await self.get_token()
         return {"Authorization": f"Bearer {token}"} if token else {}
+
+    async def guardian_auth_headers(self) -> dict[str, str]:
+        """Headers for Guardian UI/API calls.
+
+        Guardian's /api/m2m/* endpoints require the internal access-policy
+        token, an admin identity, or loopback. The agent and Nightwatch are
+        in-cluster machine callers, so attach the internal token alongside the
+        OIDC bearer used for normal endpoints.
+        """
+        headers = await self.auth_headers()
+        token = self._setting("guardian_internal_token") or os.environ.get("MONOFS_TOKEN", "").strip()
+        if token:
+            headers["X-Guardian-Internal-Token"] = token
+        return headers
 
     async def _request_token(
         self,
