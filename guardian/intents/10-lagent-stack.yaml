@@ -32,9 +32,11 @@ spec:
         image: lagent-llm:latest
         ports:
           - name: http
-            containerPort: 8080
+            containerPort: 8095
             protocol: TCP
         env:
+          # Off 8080 so the MonoFS router can own that host port.
+          LLM_PORT: "8095"
           MODEL_REPO: unsloth/gemma-4-E4B-it-GGUF
           MODEL_FILE: gemma-4-E4B-it-Q4_K_M.gguf
           CTX_SIZE: "16384"
@@ -64,7 +66,7 @@ spec:
           # local (default) | external | hybrid. Set "external" (and configure
           # the fallback provider) to run without the local model.
           LLM_MODE: "local"
-          LLM_BASE_URL: http://lagent-llm:8080
+          LLM_BASE_URL: http://lagent-llm:8095
           DATABASE_URL: sqlite+aiosqlite:////data/lagent.db
           AGENT_NAME: OutageOtto
           GUARDIAN_URL: http://host.docker.internal:8090
@@ -116,7 +118,7 @@ spec:
           DOCTOR_QUERY_URL: http://host.docker.internal:18080
           GUARDIAN_URL: http://host.docker.internal:8090
           LLM_MODE: "local"
-          LLM_BASE_URL: http://lagent-llm:8080
+          LLM_BASE_URL: http://lagent-llm:8095
           NIGHTWATCH_LLM_ENABLED: "true"
           OTEL_ENABLED: "false"
         volumeMounts:

@@ -107,7 +107,7 @@ Services and host ports:
 | --- | --- | --- |
 | `frontend` | 3000 | nginx serves the SPA and proxies `/api/` and `/ws/` to `lagent-backend:8090`. |
 | `backend` | 8090 | FastAPI, health at `/api/health`/`/api/ready`, metrics at `/metrics`. A writable MonoFS mount requires `/dev/fuse`, `SYS_ADMIN`, and unconfined AppArmor; `MONOFS_HEADLESS=true` avoids all three. |
-| `llm` | 18080 | llama.cpp OpenAI-compatible server; container port 8080. Model weights live in the `llm-models` volume. |
+| `llm` | 18085 | llama.cpp OpenAI-compatible server; container port 8095 (`LLM_PORT`), not 8080, which the MonoFS router uses in the demo/kind stack. Model weights live in the `llm-models` volume. |
 
 Useful Makefile targets: `up`, `down`, `logs`, `build`, `dev` (`up --build`), `status`, `restart`, `clean`, `llm-logs`, `backend-logs`, `frontend-logs`.
 

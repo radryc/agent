@@ -164,7 +164,7 @@ async def _guardian_get(path: str) -> str:
     candidates = [raw_path]
     if raw_path.startswith("api/") and not raw_path.startswith("api/m2m/"):
         candidates = ["api/m2m/" + raw_path[len("api/"):], raw_path]
-    headers = await oidc.auth_headers()
+    headers = await oidc.guardian_auth_headers()
     async with httpx.AsyncClient(
         timeout=GUARDIAN_TIMEOUT, headers=headers, **httpx_client_kwargs()
     ) as client:
@@ -188,7 +188,7 @@ async def _guardian_get(path: str) -> str:
 
 async def _guardian_post(path: str) -> str:
     url = f"{settings.guardian_url.rstrip('/')}/{path.lstrip('/')}"
-    headers = await oidc.auth_headers()
+    headers = await oidc.guardian_auth_headers()
     async with httpx.AsyncClient(
         timeout=GUARDIAN_TIMEOUT, headers=headers, **httpx_client_kwargs()
     ) as client:

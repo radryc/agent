@@ -21,7 +21,7 @@ class NightwatchUpstreamError(RuntimeError):
 
 async def _auth_headers() -> dict[str, str]:
     try:
-        return await oidc.auth_headers()
+        return await oidc.guardian_auth_headers()
     except Exception:  # pragma: no cover - defensive; metrics may still work
         logger.warning("Nightwatch could not obtain OIDC headers", exc_info=True)
         return {}

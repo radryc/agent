@@ -21,7 +21,7 @@ async def _guardian_get_first(paths: list[str]) -> tuple[int, bytes, str]:
     last_body = b'{"error":"guardian unreachable"}'
     last_ct = "application/json"
     try:
-        headers = await oidc.auth_headers()
+        headers = await oidc.guardian_auth_headers()
         async with httpx.AsyncClient(
             timeout=_TIMEOUT, headers=headers, **httpx_client_kwargs()
         ) as client:
@@ -43,7 +43,7 @@ async def _guardian_get_first(paths: list[str]) -> tuple[int, bytes, str]:
 async def _guardian_get(path: str) -> tuple[int, bytes, str]:
     url = f"{settings.guardian_url}/{path.lstrip('/')}"
     try:
-        headers = await oidc.auth_headers()
+        headers = await oidc.guardian_auth_headers()
         async with httpx.AsyncClient(
             timeout=_TIMEOUT, headers=headers, **httpx_client_kwargs()
         ) as client:
