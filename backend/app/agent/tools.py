@@ -163,7 +163,7 @@ def build_tool_instructions(
             "- The persona controls tone, not facts.\n",
         ]
 
-    order = ["general", "web", "memory", "skills", "subagents", "local", "mcp", "strata", "guardian", "doctor", "monofs", "workspace"]
+    order = ["general", "web", "memory", "skills", "subagents", "local", "mcp", "strata", "guardian", "atlas", "doctor", "monofs", "workspace"]
     for cat_name in order:
         skills = cats.pop(cat_name, None)
         if not skills:
@@ -2076,6 +2076,143 @@ register(Skill(
     mutating=True,
     internal=True,
     handler=_tool_flags_kill,
+))
+
+# ---------------------------------------------------------------------------
+# --- ATLAS TOOLS (P0-32, read-only) ---
+# ---------------------------------------------------------------------------
+
+ATLAS_TIMEOUT = httpx.Timeout(15.0)
+
+
+def _atlas_base_url() -> str:
+    return str(os.getenv("ATLAS_URL", "http://atlasd:8088") or "").strip().rstrip("/")
+
+
+async def _atlas_request(method: str, path: str, json_body: dict | None = None) -> str:
+    base = _atlas_base_url()
+    if not base:
+        raise RuntimeError("ATLAS_URL is not configured")
+    headers = {"Accept": "application/json"}
+    token = str(os.getenv("ATLAS_TOKEN", "") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    url = f"{base}/{path.lstrip('/')}"
+    async with httpx.AsyncClient(
+        timeout=ATLAS_TIMEOUT, headers=headers, **httpx_client_kwargs()
+    ) as client:
+        r = await client.request(method, url, json=json_body)
+        if r.is_error:
+            raise RuntimeError(f"atlas HTTP {r.status_code}: {r.text[:500]}")
+        return r.text
+
+
+def _atlas_workload_parts(args: dict) -> tuple[str, str, str]:
+    tenant = str(args.get("tenant", "") or "").strip()
+    partition = str(args.get("partition", "") or "").strip()
+    service = str(args.get("service", "") or "").strip()
+    workload = str(args.get("workload", "") or "").strip().strip("/")
+    if workload:
+        parts = workload.split("/")
+        if len(parts) == 3:
+            tenant, partition, service = parts
+        elif len(parts) == 2:
+            partition, service = parts
+        elif len(parts) == 1 and not service:
+            service = parts[0]
+    if not tenant:
+        tenant = "default"
+    if not partition or not service:
+        raise ValueError("partition and service (or workload=tenant/partition/service) are required")
+    return tenant, partition, service
+
+
+async def _tool_atlas_explain(args: dict) -> str:
+    try:
+        tenant, partition, service = _atlas_workload_parts(args)
+    except Exception as e:
+        return f"Atlas explain requires a workload: {e}"
+    epoch = str(args.get("epoch", "") or "").strip()
+    try:
+        if epoch:
+            path = f"/v1/decisions/{quote(tenant)}/{quote(partition)}/{quote(service)}"
+            if epoch not in {"latest", "0"}:
+                path += f"?epoch={quote(epoch)}"
+        else:
+            path = f"/v1/plans/{quote(tenant)}/{quote(partition)}/{quote(service)}"
+        raw = await _atlas_request("GET", path)
+        try:
+            payload = json.loads(raw)
+            if isinstance(payload, dict) and "trace" in payload and isinstance(payload["trace"], dict):
+                # Return the full plan (allocations + trace) for explainability.
+                payload["trace_candidates"] = payload["trace"].get("candidates", [])
+        except Exception:
+            payload = raw
+        return _truncate(json.dumps(payload, indent=2) if not isinstance(payload, str) else payload)
+    except Exception as e:
+        logger.warning("atlas_explain failed: %s", e)
+        return f"Atlas explain failed: {e}"
+
+
+async def _tool_atlas_simulate(args: dict) -> str:
+    try:
+        tenant, partition, service = _atlas_workload_parts(args)
+    except Exception as e:
+        return f"Atlas simulate requires a workload: {e}"
+    fail_pools = args.get("failPools", args.get("fail_pool", []))
+    if isinstance(fail_pools, str):
+        fail_pools = [p.strip() for p in fail_pools.split(",") if p.strip()]
+    elif fail_pools is None:
+        fail_pools = []
+    elif not isinstance(fail_pools, list):
+        fail_pools = [str(fail_pools)]
+    body: dict = {
+        "tenant": tenant,
+        "partition": partition,
+        "service": service,
+        "failPools": [str(p) for p in fail_pools],
+        "freeze": _to_bool(args.get("freeze"), False),
+    }
+    if args.get("replicas") not in (None, ""):
+        body["replicas"] = _to_int(args.get("replicas"), 0, 0, 100000)
+    try:
+        raw = await _atlas_request("POST", "/v1/simulate", body)
+        return _truncate(raw)
+    except Exception as e:
+        logger.warning("atlas_simulate failed: %s", e)
+        return f"Atlas simulate failed: {e}"
+
+
+register(Skill(
+    name="atlas_explain",
+    category="atlas",
+    description="Explain an Atlas capacity PlacementPlan or DecisionTrace (allocations, scores, and every rejected candidate's exact RejectionReason). Read-only; use before answering why a workload spilled or stayed local.",
+    parameters={
+        "tenant": "Tenant name (default: default)",
+        "partition": "Guardian partition name",
+        "service": "Service name",
+        "workload": "Optional tenant/partition/service or partition/service shorthand",
+        "epoch": "Optional DecisionTrace epoch or 'latest'",
+    },
+    status_prefix="Explaining Atlas placement decision",
+    handler=_tool_atlas_explain,
+))
+
+register(Skill(
+    name="atlas_simulate",
+    category="atlas",
+    description="Dry-run Atlas placement against a hypothetical pool failure, replica count, or freeze. Returns a complete PlacementPlan + DecisionTrace without mutating capacity. Read-only.",
+    parameters={
+        "tenant": "Tenant name (default: default)",
+        "partition": "Guardian partition name",
+        "service": "Service name",
+        "workload": "Optional tenant/partition/service or partition/service shorthand",
+        "failPools": "Comma-separated pools to simulate as unreachable",
+        "replicas": "Optional desired replica override",
+        "freeze": "Optional true to simulate a capacity freeze",
+    },
+    status_prefix="Simulating Atlas placement",
+    handler=_tool_atlas_simulate,
 ))
 
 # ---------------------------------------------------------------------------
