@@ -3,15 +3,16 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useChatStore } from "../../stores/chatStore";
 import AgentSwitch from "./AgentSwitch";
 import AgentAvatar from "../chat/AgentAvatar";
-import { Plus, Trash2, Settings, MessageSquare, Moon, X, Pencil, LayoutDashboard, Bell } from "lucide-react";
+import { Plus, Trash2, Settings, MessageSquare, Moon, X, Pencil, LayoutDashboard, Bell, Wrench } from "lucide-react";
 import type { PersonaType } from "../../types";
 
 interface SidebarProps {
   onClose: () => void;
 }
 
-const HEADERS: Record<PersonaType, { name: string; role: string; avatar: "otto" | "steve" }> = {
-  auto: { name: "Otto + Steve", role: "SRE · Software Engineer", avatar: "otto" },
+const HEADERS: Record<PersonaType, { name: string; role: string; avatar: "assistant" | "otto" | "steve" }> = {
+  auto: { name: "Assistant · Otto · Steve", role: "General · SRE · Coding", avatar: "assistant" },
+  assistant: { name: "Assistant", role: "General Assistant", avatar: "assistant" },
   otto: { name: "Outage Otto", role: "SRE Assistant", avatar: "otto" },
   steve: { name: "Software Steve", role: "Software Engineer", avatar: "steve" },
 };
@@ -92,6 +93,24 @@ export default function Sidebar({ onClose }: SidebarProps) {
       </div>
 
       {/* Dashboard */}
+      <div className="px-3 pb-2">
+        <button
+          onClick={() => {
+            navigate("/skills");
+            onClose();
+          }}
+          className={`flex items-center gap-2 w-full rounded-lg px-3 py-2 text-sm transition-colors ${
+            location.pathname.startsWith("/skills")
+              ? "bg-dark-600 text-gray-100"
+              : "text-gray-400 hover:bg-dark-700 hover:text-gray-200"
+          }`}
+        >
+          <Wrench size={14} />
+          <span className="flex-1 text-left">Skill Builder</span>
+        </button>
+      </div>
+
+      {/* Mission Control */}
       <div className="px-3 pb-2">
         <button
           onClick={() => {

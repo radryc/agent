@@ -9,6 +9,7 @@ import EmbedPage from "./pages/EmbedPage";
 import NightwatchPage from "./pages/NightwatchPage";
 import IncidentsPage from "./pages/IncidentsPage";
 import SessionsPage from "./pages/SessionsPage";
+import SkillsPage from "./pages/SkillsPage";
 
 export default function App() {
   // The production build is served from "/", while embedded demo builds are
@@ -37,6 +38,7 @@ export default function App() {
           <Route path="/nightwatch" element={<NightwatchPage />} />
           <Route path="/incidents" element={<IncidentsPage />} />
           <Route path="/sessions" element={<SessionsPage />} />
+          <Route path="/skills" element={<SkillsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

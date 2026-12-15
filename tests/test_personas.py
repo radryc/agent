@@ -14,7 +14,7 @@ from app.agent.tools import build_tool_instructions  # noqa: E402
 class PersonaRegistryTest(unittest.TestCase):
     def test_personas_exist(self):
         ids = {p.id for p in personas.list_personas()}
-        self.assertEqual(ids, {"otto", "steve"})
+        self.assertEqual(ids, {"assistant", "otto", "steve"})
 
     def test_otto_has_access_to_all_tools(self):
         self.assertIsNone(personas.allowed_tools("otto"))

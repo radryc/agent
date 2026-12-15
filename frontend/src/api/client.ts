@@ -123,7 +123,7 @@ export interface WorkspaceStatus {
 }
 
 export interface PersonaStatus {
-  id: "otto" | "steve";
+  id: "assistant" | "otto" | "steve" | string;
   name: string;
   role: string;
   summary: string;
@@ -485,4 +485,89 @@ export const api = {
       harness: SteveHarnessStatusResponse["harness"];
       sim: SteveHarnessStatusResponse["sim"];
     }>("/api/agent/steve/harness/reset", { method: "POST" }),
+
+  listSkills: () =>
+    request<{
+      skills: Array<{
+        name: string;
+        description: string;
+        mode: "inline" | "subagent" | "persona";
+        llm_profile: string;
+        model: string;
+        temperature: number;
+        max_rounds: number;
+        tools: string[];
+        mutating: boolean;
+        allow_spawn: boolean;
+        source_dir: string;
+        readonly: boolean;
+      }>;
+    }>("/api/skills"),
+
+  getSkill: (name: string) =>
+    request<{
+      name: string;
+      description: string;
+      mode: "inline" | "subagent" | "persona";
+      llm_profile: string;
+      model: string;
+      temperature: number;
+      max_rounds: number;
+      tools: string[];
+      mutating: boolean;
+      allow_spawn: boolean;
+      source_dir: string;
+      readonly: boolean;
+      body: string;
+      raw: string;
+    }>(`/api/skills/${encodeURIComponent(name)}`),
+
+  skillToolCatalog: () =>
+    request<{
+      categories: Record<string, Array<{ name: string; description: string; mutating: boolean }>>;
+    }>("/api/skills/catalog/tools"),
+
+  validateSkill: (content: string) =>
+    request<{ valid: boolean; errors: string[]; warnings: string[]; parsed: Record<string, unknown> | null }>(
+      "/api/skills/validate",
+      { method: "POST", body: JSON.stringify({ content }) }
+    ),
+
+  generateSkill: (body: {
+    goal: string;
+    mode?: string;
+    llm_profile?: string;
+    model?: string;
+    include_tools?: string[];
+  }) =>
+    request<{
+      content: string;
+      validation: { valid: boolean; errors: string[]; warnings: string[] };
+    }>("/api/skills/generate", { method: "POST", body: JSON.stringify(body) }),
+
+  saveSkill: (name: string, content: string) =>
+    request<{ name: string; raw: string; readonly: boolean }>(
+      `/api/skills/${encodeURIComponent(name)}`,
+      { method: "PUT", body: JSON.stringify({ content }) }
+    ),
+
+  deleteSkill: (name: string) =>
+    request<{ deleted: boolean; name: string }>(
+      `/api/skills/${encodeURIComponent(name)}`,
+      { method: "DELETE" }
+    ),
+
+  testSkill: (name: string, body: { prompt: string; llm_profile?: string; model?: string; max_rounds?: number }) =>
+    request<{
+      agent_id: string;
+      profile?: string;
+      model?: string;
+      summary?: string;
+      allowed_tools?: string[];
+      errors?: string[];
+      error?: string;
+    }>(`/api/skills/${encodeURIComponent(name)}/test`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };

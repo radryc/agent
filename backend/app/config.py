@@ -115,7 +115,34 @@ class Settings(BaseSettings):
     steve_harness_path: str = "/data/steve_harness.json"
     steve_sim_path: str = "/data/steve_sim.json"
 
-    # Persona switching
+    # Persona switching & default assistant persona
+    default_persona: str = "assistant"  # "assistant" | "otto" | "steve"
+    assistant_engine: str = ""  # "", "auto", "local", "fallback", or "provider:<name>"
+    assistant_system_prompt: str = ""
+    assistant_max_rounds: int = 15
+    assistant_workdir: str = ""
+    assistant_auto_approve_readonly_shell: bool = False
+    assistant_include_strata_tools: bool = True
+    assistant_browser_enabled: bool = False
+    assistant_auto_approve_skill_write: bool = False
+    assistant_skills_dirs: str = ".github/skills,/data/skills,~/.agents/skills"
+    assistant_writable_skills_dir: str = "/data/skills"
+
+    # Web search & fetch
+    web_search_provider: str = "auto"  # "auto" | "tavily" | "brave" | "searxng" | "duckduckgo"
+    tavily_api_key: str = ""
+    brave_search_api_key: str = ""
+    searxng_base_url: str = ""
+    web_reader_prefix: str = ""
+
+    # Skills, subagents & MCP
+    skill_llm_overrides_json: str = ""
+    subagent_max_depth: int = 2
+    subagent_max_parallel: int = 4
+    subagent_timeout_seconds: int = 120
+    subagent_max_tokens: int = 0
+    mcp_servers_json: str = ""
+
     auto_switch_enabled: bool = True
     auto_push_enabled: bool = False
 
@@ -200,6 +227,11 @@ class Settings(BaseSettings):
     otel_metric_export_interval_ms: int = 15000
 
     guardian_url: str = "http://host.docker.internal:8090"
+    # Strata Flags service (P1-11). When set, flags_* tools call it directly;
+    # read-only list/evaluate also fall back to Guardian's /api/flags proxy.
+    strata_flags_url: str = ""
+    strata_flags_token: str = ""
+    strata_flags_tenant: str = "default"
     # Internal Guardian M2M token. The UI enforces access policy on the
     # /api/m2m/* endpoints; a user-scoped OIDC token is not enough for the
     # machine overview/partition reads used by the agent and Nightwatch.
@@ -286,6 +318,7 @@ class Settings(BaseSettings):
             "llm_fallback_base_url",
             "steve_llm_base_url",
             "guardian_url",
+            "strata_flags_url",
             "doctor_query_url",
             "lb_edge_registry_url",
             "nightwatch_url",
@@ -354,6 +387,28 @@ def get_all_runtime_settings() -> dict:
         "steve_verify_exec_enabled": settings.steve_verify_exec_enabled,
         "steve_harness_path": settings.steve_harness_path,
         "steve_sim_path": settings.steve_sim_path,
+        "default_persona": settings.default_persona,
+        "assistant_engine": settings.assistant_engine,
+        "assistant_system_prompt": settings.assistant_system_prompt,
+        "assistant_max_rounds": settings.assistant_max_rounds,
+        "assistant_workdir": settings.assistant_workdir,
+        "assistant_auto_approve_readonly_shell": settings.assistant_auto_approve_readonly_shell,
+        "assistant_include_strata_tools": settings.assistant_include_strata_tools,
+        "assistant_browser_enabled": settings.assistant_browser_enabled,
+        "assistant_auto_approve_skill_write": settings.assistant_auto_approve_skill_write,
+        "assistant_skills_dirs": settings.assistant_skills_dirs,
+        "assistant_writable_skills_dir": settings.assistant_writable_skills_dir,
+        "web_search_provider": settings.web_search_provider,
+        "tavily_api_key": settings.tavily_api_key,
+        "brave_search_api_key": settings.brave_search_api_key,
+        "searxng_base_url": settings.searxng_base_url,
+        "web_reader_prefix": settings.web_reader_prefix,
+        "skill_llm_overrides_json": settings.skill_llm_overrides_json,
+        "subagent_max_depth": settings.subagent_max_depth,
+        "subagent_max_parallel": settings.subagent_max_parallel,
+        "subagent_timeout_seconds": settings.subagent_timeout_seconds,
+        "subagent_max_tokens": settings.subagent_max_tokens,
+        "mcp_servers_json": settings.mcp_servers_json,
         "auto_switch_enabled": settings.auto_switch_enabled,
         "auto_push_enabled": settings.auto_push_enabled,
         "agent_flow_enabled": settings.agent_flow_enabled,
@@ -364,6 +419,8 @@ def get_all_runtime_settings() -> dict:
         "triage_fast_path_confidence": settings.triage_fast_path_confidence,
         "doctor_public_url": settings.doctor_public_url,
         "guardian_public_url": settings.guardian_public_url,
+        "strata_flags_url": settings.strata_flags_url,
+        "strata_flags_tenant": settings.strata_flags_tenant,
         "monofs_router": settings.monofs_router,
         "monofs_mount": settings.monofs_mount,
         "monofs_overlay": settings.monofs_overlay,

@@ -48,6 +48,8 @@ from app.agent.reports import (
 from app.agent.specialists import emit_step, run_specialist
 from app.agent import tools as tools_mod
 from app.agent.tools import execute_tool, get_skill
+from app.agent.turn_context import TurnContext, bind_turn_context, get_turn_context
+from app.agent.personas import allowed_tools as persona_allowed_tools, default_persona_id
 from app.config import get_runtime, runtime_bool, settings
 from app.llm.client import default_profile, external_profile, fallback_ready
 
@@ -82,6 +84,9 @@ TOPOLOGY_TOOLS = {
     "guardian_intent_activity",
     "guardian_asset_describe",
     "guardian_pushers",
+    "flags_list",
+    "flags_evaluate",
+    "flags_propose_kill",
     "doctor_event_analysis",
     "lb_edge_services",
     "monofs_search",
@@ -133,6 +138,8 @@ GENERAL_TOOLS = {
     "nightwatch_activity",
     "nightwatch_incident_detail",
     "lb_edge_services",
+    "flags_list",
+    "flags_evaluate",
 }
 
 TELEMETRY_PROMPT = """You are TelemetryHound, a Doctor telemetry specialist.
@@ -161,6 +168,9 @@ recent Guardian events.
 - Use guardian_partition_detail with intent/asset filters before concluding
   that a field or asset is missing.
 - Report drift, failing assets, and cross-partition targets explicitly.
+- For feature-flag questions, use flags_list/flags_evaluate. To propose a
+  kill-switch flip use flags_propose_kill only; it never mutates and requires
+  operator approval in the UI.
 - Never invent partition, intent, asset, or event data.
 - Finish with a terse topology brief grounded in tool results. Quote concrete
   failure messages (for example an APPLY error) verbatim.
@@ -292,6 +302,8 @@ def has_mutation_signal(message: str) -> bool:
 
 def classify_route(message: str, persona_id: str = "otto") -> str:
     """Choose a deterministic route for a turn."""
+    if persona_id not in ("otto", "steve"):
+        return "assistant"
     text = message or ""
     if has_mutation_signal(text):
         return "mutate_infra"
@@ -1934,24 +1946,36 @@ async def run_turn(
     """Run one interactive turn through the deterministic flow."""
     from app.llm.client import bind_turn_stats, get_active_turn_stats
 
+    resolved_persona = persona_id or default_persona_id()
+    resolved_profile = profile or default_profile()
+    ctx = TurnContext(
+        session_id=session_id,
+        persona_id=resolved_persona,
+        profile=resolved_profile,
+        emit=emit,
+        allowed_tools=persona_allowed_tools(resolved_persona),
+        subagent_depth=0,
+    )
+
     if get_active_turn_stats() is None:
-        with bind_turn_stats():
+        with bind_turn_stats(), bind_turn_context(ctx):
             return await _run_turn_inner(
                 user_message,
                 session_id,
-                persona_id=persona_id,
-                profile=profile,
+                persona_id=resolved_persona,
+                profile=resolved_profile,
                 emit=emit,
                 force_route=force_route,
             )
-    return await _run_turn_inner(
-        user_message,
-        session_id,
-        persona_id=persona_id,
-        profile=profile,
-        emit=emit,
-        force_route=force_route,
-    )
+    with bind_turn_context(ctx):
+        return await _run_turn_inner(
+            user_message,
+            session_id,
+            persona_id=resolved_persona,
+            profile=resolved_profile,
+            emit=emit,
+            force_route=force_route,
+        )
 
 
 async def _run_turn_inner(
@@ -1985,6 +2009,17 @@ async def _run_turn_inner(
         )
 
     route = force_route or classify_route(user_message, persona_id)
+    if route == "assistant":
+        # Everyday assistant (and custom skill personas) bypass SRE triage and
+        # run the general agentic tool loop with their full tool allowlist.
+        return await _legacy_turn(
+            user_message,
+            session_id,
+            persona_id=persona_id,
+            profile=profile,
+            emit=emit,
+            allowed_override=None,
+        )
     if route == "general":
         # Ordinary conversation does not need the full 53-tool catalog.
         return await _legacy_turn(

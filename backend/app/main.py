@@ -23,6 +23,9 @@ from app.api.media import router as media_router
 from app.api.agent import router as agent_router
 from app.api.nightwatch import router as nightwatch_router
 from app.api.proposal import router as proposal_router
+from app.api.skills import router as skills_router
+from app.agent.mcp_client import init_mcp_servers
+from app.agent.skills_loader import reload_skills
 from app.terminal.exec import get_terminal_manager
 
 logging.basicConfig(
@@ -54,6 +57,11 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("OIDC authentication failed during startup")
     await init_db()
+    reload_skills()
+    try:
+        await init_mcp_servers()
+    except Exception:
+        logger.debug("MCP initialization failed", exc_info=True)
     await get_terminal_manager().start()
     start_llm_health_refresher()
     logger.info("lagent backend ready")
@@ -121,3 +129,4 @@ app.include_router(media_router)
 app.include_router(agent_router)
 app.include_router(nightwatch_router)
 app.include_router(proposal_router)
+app.include_router(skills_router)

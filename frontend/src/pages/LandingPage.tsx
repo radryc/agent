@@ -19,14 +19,23 @@ export default function LandingPage() {
         <div className="mb-8 flex w-full justify-center">
           <ShiftHandover />
         </div>
-        <div className="mb-8 flex flex-col items-center justify-center gap-6 sm:flex-row">
+        <div className="mb-8 flex flex-col items-center justify-center gap-5 sm:flex-row">
+          <video
+            src={`${import.meta.env.BASE_URL}assistant.mp4`}
+            poster={`${import.meta.env.BASE_URL}assistant-avatar.jpg`}
+            autoPlay
+            loop
+            muted
+            playsInline
+            className="h-44 w-44 rounded-3xl border border-emerald-500/40 object-cover shadow-[0_0_0_1px_rgba(16,185,129,0.18),0_20px_80px_rgba(0,0,0,0.5)]"
+          />
           <video
             src={`${import.meta.env.BASE_URL}otto.mp4`}
             autoPlay
             loop
             muted
             playsInline
-            className="h-52 w-52 rounded-3xl border border-dark-500/80 object-cover shadow-[0_0_0_1px_rgba(59,130,246,0.12),0_20px_80px_rgba(0,0,0,0.5)]"
+            className="h-44 w-44 rounded-3xl border border-dark-500/80 object-cover shadow-[0_0_0_1px_rgba(59,130,246,0.12),0_20px_80px_rgba(0,0,0,0.5)]"
           />
           <video
             src={`${import.meta.env.BASE_URL}steve.mp4`}
@@ -34,16 +43,16 @@ export default function LandingPage() {
             loop
             muted
             playsInline
-            className="h-52 w-52 rounded-3xl border border-dark-500/80 object-cover shadow-[0_0_0_1px_rgba(147,51,234,0.12),0_20px_80px_rgba(0,0,0,0.5)]"
+            className="h-44 w-44 rounded-3xl border border-dark-500/80 object-cover shadow-[0_0_0_1px_rgba(147,51,234,0.12),0_20px_80px_rgba(0,0,0,0.5)]"
           />
         </div>
 
         <h1 className="mb-4 text-4xl font-bold tracking-tight text-gray-100 sm:text-5xl">
-          Meet Otto &amp; Steve
+          Meet Assistant, Otto &amp; Steve
         </h1>
         <p className="mb-10 max-w-lg text-sm text-gray-500">
-          Otto keeps the infrastructure alive. Steve ships the code. They switch
-          based on context — or pin one manually.
+          Assistant handles web research, local tasks, skills, and subagents.
+          Otto keeps the infrastructure alive. Steve ships the code.
         </p>
 
         <button

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 
-export type AvatarPersona = "otto" | "steve";
+export type AvatarPersona = "assistant" | "otto" | "steve";
 
 interface AgentAvatarProps {
   size?: "sm" | "md" | "lg";
@@ -22,6 +22,11 @@ const sizes = {
 const BASE = import.meta.env.BASE_URL;
 
 const ASSETS: Record<AvatarPersona, { video?: string; poster?: string; still?: string }> = {
+  assistant: {
+    video: `${BASE}assistant.mp4`,
+    poster: `${BASE}assistant-avatar.jpg`,
+    still: `${BASE}assistant-avatar.jpg`,
+  },
   otto: {
     video: `${BASE}otto.mp4`,
     poster: `${BASE}otto-poster.jpg`,
@@ -35,11 +40,13 @@ const ASSETS: Record<AvatarPersona, { video?: string; poster?: string; still?: s
 };
 
 const PERSONA_STYLES: Record<AvatarPersona, string> = {
+  assistant: "from-emerald-500 to-teal-500",
   otto: "from-accent-blue to-accent-purple",
   steve: "from-accent-purple to-pink-500",
 };
 
 const PERSONA_INITIALS: Record<AvatarPersona, string> = {
+  assistant: "A",
   otto: "O",
   steve: "S",
 };
