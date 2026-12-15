@@ -256,23 +256,27 @@ export default function ChatPage() {
         <span className="text-gray-700">|</span>
         <span className="text-gray-500">Persona</span>
         <div className="flex items-center gap-0.5 rounded border border-dark-600 bg-dark-900/60 p-0.5">
-          {(["auto", "otto", "steve"] as const).map((p) => {
+          {(["auto", "assistant", "otto", "steve"] as const).map((p) => {
             const selected = activePersona === p;
             const activeStyle =
-              p === "steve"
-                ? "bg-purple-500/20 text-purple-300"
-                : "bg-dark-600 text-accent-blue";
+              p === "assistant"
+                ? "bg-emerald-500/20 text-emerald-300"
+                : p === "steve"
+                  ? "bg-purple-500/20 text-purple-300"
+                  : "bg-dark-600 text-accent-blue";
             return (
               <button
                 key={p}
                 type="button"
                 onClick={() => setActivePersona(p)}
                 title={
-                  p === "steve"
-                    ? "Pin Software Steve as main chat & coding harness"
-                    : p === "otto"
-                      ? "Pin Outage Otto for SRE diagnostics"
-                      : `Auto-route (${personaLabel})`
+                  p === "assistant"
+                    ? "Pin Assistant for general research, web, local tools, skills & subagents"
+                    : p === "steve"
+                      ? "Pin Software Steve as main chat & coding harness"
+                      : p === "otto"
+                        ? "Pin Outage Otto for SRE diagnostics"
+                        : `Auto-route (${personaLabel})`
                 }
                 className={`rounded px-1.5 py-0.5 text-[10px] font-medium capitalize transition-colors ${
                   selected ? activeStyle : "text-gray-500 hover:text-gray-300"

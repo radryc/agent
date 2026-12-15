@@ -5,7 +5,8 @@ import {
 import { useChatStore } from "../../stores/chatStore";
 
 const PERSONA_LABELS = {
-  auto: "Auto — Otto + Steve",
+  auto: "Auto — Assistant · Otto · Steve",
+  assistant: "Assistant",
   otto: "Outage Otto",
   steve: "Software Steve",
 } as const;

@@ -12,10 +12,16 @@ from app.agent.personas import (
     get_persona,
     persona_system_prompt,
 )
-from app.agent.tools import execute_tool, build_tool_instructions, get_skill
+from app.agent.tools import (
+    build_openai_tools,
+    build_tool_instructions,
+    execute_tool,
+    get_skill,
+)
 from app.config import get_runtime, runtime_bool
 from app.llm.client import (
     chat_completion,
+    chat_completion_with_tools,
     default_profile,
     fallback_ready,
     get_active_turn_stats,
@@ -24,6 +30,7 @@ from app.llm.client import (
     max_tool_rounds,
     profile_label,
     profile_supports_grammar,
+    profile_supports_native_tools,
 )
 from app.llm.grammar import looks_like_tool_attempt, tool_call_grammar
 
@@ -159,6 +166,13 @@ _HELP_TEXT = (
     "  Compile a dry-run plan for a partition after manifest edits.\n\n"
     "guardian_partition_validate(root: str?='./stratatools/partitions')\n"
     "  Validate local partition/intent/asset bundles before proposing a release.\n\n"
+    "flags_list(partition: str, tenant: str?='default')\n"
+    "  List service-owned feature flags, variants, targeting, rollouts, and kill switches.\n\n"
+    "flags_evaluate(flagKey: str, partition: str, tenant: str?='default', context: str?, defaultValue: bool=false)\n"
+    "  Read-only evaluation through the flag service. Unknown flags return the default.\n\n"
+    "flags_propose_kill(flagKey: str, partition: str, enabled: bool=true, reason: str?, tenant: str?='default')\n"
+    "  Propose a kill-switch flip for operator approval; NEVER mutates directly.\n"
+    "  The approval card executes flags_kill only after explicit operator approval.\n\n"
     "--- DOCTOR (logs / traces / metrics) ---\n"
     "doctor_logs_services(partition: str?)\n"
     "  Native log inventory: services/partitions. log_groups is AWS-only.\n\n"
@@ -572,9 +586,30 @@ async def run_agent_turn(
     if allowed_override is not None:
         allowed = set(allowed_override)
     # Always inject tool instructions, even if user customized the system prompt
-    tool_instructions = build_tool_instructions(allowed)
+    is_sre_or_steve = persona.id in ("otto", "steve")
+    tool_instructions = build_tool_instructions(allowed, persona_id=persona.id)
     full_system_prompt = system_prompt + persona.operating_policy + tool_instructions
-    if _metric_value_requested(user_message):
+
+    # Canonical injection point for assistant pinned memory & available skills (§3.2.4 / §5.3)
+    if not is_sre_or_steve:
+        try:
+            from app.agent.memory import format_pinned_memories_prompt
+
+            mem_block = await format_pinned_memories_prompt()
+            if mem_block:
+                full_system_prompt += "\n\n" + mem_block
+        except Exception:
+            pass
+        try:
+            from app.agent.skills_loader import format_skills_index_prompt
+
+            skills_block = format_skills_index_prompt()
+            if skills_block:
+                full_system_prompt += "\n\n" + skills_block
+        except Exception:
+            pass
+
+    if is_sre_or_steve and _metric_value_requested(user_message):
         full_system_prompt += (
             "\n\nThis turn asks for a metric value. Discover the metric name and "
             "labels if needed, then run doctor_metrics_query in this same turn. "
@@ -593,9 +628,16 @@ async def run_agent_turn(
 
     await session_mgr.add_message(session_id, "user", user_message)
 
-    require_tools = _requires_tool_use(user_message)
-    metric_value = _metric_value_requested(user_message)
-    partition_hint = _partition_hint(user_message)
+    require_tools = _requires_tool_use(user_message) if is_sre_or_steve else False
+    metric_value = _metric_value_requested(user_message) if is_sre_or_steve else False
+    partition_hint = _partition_hint(user_message) if is_sre_or_steve else ""
+
+    rounds_limit: int | None = None
+    if not is_sre_or_steve:
+        try:
+            rounds_limit = max(1, int(get_runtime("assistant_max_rounds") or 15))
+        except (TypeError, ValueError):
+            rounds_limit = 15
 
     if not stream:
         result = await _run_tool_loop(
@@ -605,6 +647,8 @@ async def run_agent_turn(
             require_tools=require_tools,
             metric_value=metric_value,
             partition_hint=partition_hint,
+            max_rounds=rounds_limit,
+            model_override=persona.model_override or None,
         )
         collector = get_active_turn_stats()
         meta = None
@@ -625,6 +669,84 @@ async def run_agent_turn(
         require_tools=require_tools,
         metric_value=metric_value,
         partition_hint=partition_hint,
+        max_rounds=rounds_limit,
+        model_override=persona.model_override or None,
+    )
+
+
+def _parse_native_tool_call(tc: dict) -> tuple[str, str, dict]:
+    """Extract (call_id, tool_name, parsed_args) from an OpenAI tool_call dict."""
+    call_id = str(tc.get("id") or f"call_{abs(hash(str(tc))) % 100000}")
+    fn = tc.get("function") or {}
+    name = str(fn.get("name") or "").strip()
+    raw_args = fn.get("arguments")
+    if isinstance(raw_args, dict):
+        args = raw_args
+    elif isinstance(raw_args, str) and raw_args.strip():
+        try:
+            parsed = json.loads(raw_args)
+            args = parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            args = {}
+    else:
+        args = {}
+    return call_id, name, args
+
+
+async def _run_native_tool_loop(
+    messages: list[dict],
+    *,
+    profile: str,
+    allowed: set[str] | None,
+    max_rounds: int,
+    model_override: str | None = None,
+) -> str:
+    """Run multi-round native OpenAI `tools` / `tool_calls` loop."""
+    openai_tools = build_openai_tools(allowed)
+    if not openai_tools:
+        return str(
+            await chat_completion(
+                messages,
+                stream=False,
+                profile=profile,
+                model_override=model_override,
+            )
+        )
+
+    for _round in range(max_rounds):
+        text, tool_calls = await chat_completion_with_tools(
+            messages,
+            tools=openai_tools,
+            tool_choice="auto",
+            profile=profile,
+            model_override=model_override,
+        )
+        if not tool_calls:
+            return text
+        messages.append({
+            "role": "assistant",
+            "content": text or "",
+            "tool_calls": tool_calls,
+        })
+        for tc in tool_calls:
+            call_id, tool_name, args = _parse_native_tool_call(tc)
+            if allowed is not None and tool_name not in allowed:
+                result = f"Error: tool '{tool_name}' is not allowed for this persona."
+            else:
+                result = await execute_tool(tool_name, args)
+            messages.append({
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": str(result),
+            })
+
+    return str(
+        await chat_completion(
+            messages,
+            stream=False,
+            profile=profile,
+            model_override=model_override,
+        )
     )
 
 
@@ -636,6 +758,8 @@ async def _run_tool_loop(
     require_tools: bool = False,
     metric_value: bool = False,
     partition_hint: str = "",
+    max_rounds: int | None = None,
+    model_override: str | None = None,
 ) -> str:
     """Non-streaming: run tool rounds then return the final answer.
 
@@ -643,6 +767,17 @@ async def _run_tool_loop(
     the loop stalls (round budget) or a tool call cannot be parsed.
     """
     profile = profile or default_profile()
+    rounds_budget = max_rounds if max_rounds is not None else max_tool_rounds()
+
+    if profile_supports_native_tools(profile) and not require_tools:
+        return await _run_native_tool_loop(
+            messages,
+            profile=profile,
+            allowed=allowed,
+            max_rounds=rounds_budget,
+            model_override=model_override,
+        )
+
     nudged = False
     metric_nudged = False
     used_tools = False
@@ -651,7 +786,7 @@ async def _run_tool_loop(
     force_grammar = False
     escalation_note = ""
 
-    for round_num in range(max_tool_rounds()):
+    for round_num in range(rounds_budget):
         if not escalated and _should_escalate(profile, round_num):
             active_profile = "fallback"
             escalated = True
@@ -767,6 +902,8 @@ async def _stream_tool_loop(
     require_tools: bool = False,
     metric_value: bool = False,
     partition_hint: str = "",
+    max_rounds: int | None = None,
+    model_override: str | None = None,
 ) -> AsyncIterator[str]:
     """Detect tool calls, execute silently, then stream the final answer.
 
@@ -783,7 +920,29 @@ async def _stream_tool_loop(
     escalated = False
     force_grammar = False
 
-    for round_num in range(max_tool_rounds()):
+    rounds_budget = max_rounds if max_rounds is not None else max_tool_rounds()
+
+    if profile_supports_native_tools(active_profile) and not require_tools:
+        final_text = await _run_native_tool_loop(
+            working_messages,
+            profile=active_profile,
+            allowed=allowed,
+            max_rounds=rounds_budget,
+            model_override=model_override,
+        )
+        collector = get_active_turn_stats()
+        meta = None
+        if collector is not None:
+            collector.ensure_fallback_from_text(final_text)
+            meta = {"stats": collector.snapshot()}
+        await session_mgr.add_message(
+            session_id, "assistant", final_text, persona=persona_id, metadata=meta
+        )
+        for chunk in _chunk_text(final_text):
+            yield chunk
+        return
+
+    for round_num in range(rounds_budget):
         if not escalated and _should_escalate(profile, round_num):
             active_profile = "fallback"
             escalated = True

@@ -22,8 +22,14 @@ export default function ChatMessages() {
   }, [messages, streamContent]);
 
   const isStevePinned = activePersona === "steve";
-  const emptyAvatar = isStevePinned ? "steve" : "otto";
-  const streamingName = streamPersona === "steve" ? "Software Steve" : "Outage Otto";
+  const isOttoPinned = activePersona === "otto";
+  const emptyAvatar = isStevePinned ? "steve" : isOttoPinned ? "otto" : "assistant";
+  const streamingName =
+    streamPersona === "steve"
+      ? "Software Steve"
+      : streamPersona === "otto"
+        ? "Outage Otto"
+        : "Assistant";
   const starterPrompts = isStevePinned
     ? [
         "List files in the workspace and summarize the architecture",
@@ -31,12 +37,19 @@ export default function ChatMessages() {
         "Write a clean Python or Go utility with unit tests",
         "Create a Doctor dashboard JSON for partition monofs",
       ]
-    : [
-        "Is everything up?",
-        "Fix the failing unit test",
-        "What's the API latency trend?",
-        "Refactor this function with tests",
-      ];
+    : isOttoPinned
+      ? [
+          "Is everything up?",
+          "What's the API latency trend?",
+          "Check failing pods or alerts",
+          "Summarize Nightwatch activity",
+        ]
+      : [
+          "Search the web for the latest Python 3.13 highlights",
+          "Set up lead, developer, and reviewer subagents for this session",
+          "Summarize https://example.com and extract key links",
+          "List files in my working directory",
+        ];
 
   // Empty state
   if (messages.length === 0 && !isStreaming) {
@@ -45,12 +58,18 @@ export default function ChatMessages() {
         <AgentAvatar size="lg" persona={emptyAvatar} />
         <div className="text-center">
           <h2 className="text-xl font-semibold text-gray-200 mb-2">
-            {isStevePinned ? "Software Steve — Chat & Coding Harness" : "Welcome to Otto & Steve"}
+            {isStevePinned
+              ? "Software Steve — Chat & Coding Harness"
+              : isOttoPinned
+                ? "Outage Otto — SRE Assistant"
+                : "Assistant — Everyday AI & Multi-Agent Workspace"}
           </h2>
           <p className="text-sm text-gray-500 max-w-md">
             {isStevePinned
               ? "Chat directly for fast coding & architecture answers, or ask Steve to search, edit, verify, and stage diffs in the MonoFS workspace."
-              : "Otto watches the infrastructure. Steve ships the code. Ask anything — the right persona picks up based on context, or pin one above."}
+              : isOttoPinned
+                ? "Investigate incidents, inspect Doctor telemetry, and review Guardian topology with proposal-first safety."
+                : "Search and browse the web, work with local files & memory, or orchestrate custom subagents. Mention @otto for SRE or @steve for MonoFS coding."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2 justify-center max-w-lg">

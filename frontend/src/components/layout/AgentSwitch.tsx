@@ -1,4 +1,4 @@
-import { Sparkles, Cpu, Code2 } from "lucide-react";
+import { Sparkles, Globe, Cpu, Code2 } from "lucide-react";
 import type { PersonaType } from "../../types";
 
 interface AgentSwitchProps {
@@ -16,9 +16,16 @@ const OPTIONS: Array<{
   {
     id: "auto",
     label: "Auto",
-    title: "Route each message to Otto (SRE) or Steve (coding) based on context",
+    title: "Route each message to Assistant, Otto (SRE), or Steve (coding) based on context",
     icon: Sparkles,
     activeClass: "bg-accent-blue/20 text-accent-blue border border-accent-blue/30",
+  },
+  {
+    id: "assistant",
+    label: "Asst",
+    title: "Assistant — general research, web, local files, skills & subagents",
+    icon: Globe,
+    activeClass: "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30",
   },
   {
     id: "otto",

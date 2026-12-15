@@ -202,7 +202,7 @@ export interface HealthStatus {
   version: string;
 }
 
-export type PersonaId = "otto" | "steve";
+export type PersonaId = "assistant" | "otto" | "steve";
 export type PersonaType = "auto" | PersonaId;
 
 export type CrewAgentId =
@@ -210,7 +210,8 @@ export type CrewAgentId =
   | "telemetry_hound"
   | "topology_auditor"
   | "software_steve"
-  | "outage_otto";
+  | "outage_otto"
+  | (string & {});
 
 export interface CrewStepEvent {
   type: "crew_step";
@@ -227,12 +228,7 @@ export interface CrewStepEvent {
 export interface ApprovalRequestEvent {
   type: "approval_required";
   id: string;
-  tool:
-    | "guardian_reconcile"
-    | "guardian_deploy_partition"
-    | "workspace_apply_draft"
-    | "workspace_commit"
-    | "workspace_push";
+  tool: string;
   args: Record<string, unknown>;
   rationale: string;
   diff?: string;
@@ -250,6 +246,7 @@ export interface WSIncoming {
     | "turn_stats"
     | "crew_step"
     | "approval_required"
+    | "open_url"
     | "exec_output"
     | "exec_done"
     | "exec_cwd"
@@ -260,6 +257,8 @@ export interface WSIncoming {
     | "terminal_sync"
     | "terminal_error";
   data?: string;
+  url?: string;
+  title?: string;
   session_id?: string;
   verdict?: Verdict;
   stats?: TurnStats;

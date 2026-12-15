@@ -100,12 +100,12 @@ class ResolvePersonaTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual((persona, reason), ("otto", "manual"))
 
-    async def test_auto_switch_disabled_defaults_to_otto(self):
+    async def test_auto_switch_disabled_defaults_to_default_persona(self):
         config._runtime_overrides["auto_switch_enabled"] = False
         persona, reason = await router.resolve_persona(
             requested="auto", active_persona=None, message="hello"
         )
-        self.assertEqual((persona, reason), ("otto", "manual"))
+        self.assertEqual((persona, reason), ("assistant", "manual"))
 
 
 if __name__ == "__main__":

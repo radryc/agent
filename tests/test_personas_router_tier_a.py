@@ -19,14 +19,14 @@ class PersonaEdgeTest(unittest.IsolatedAsyncioTestCase):
         config._runtime_overrides.clear()
         config._runtime_overrides.update(self._saved)
 
-    def test_unknown_persona_falls_back_to_otto(self):
+    def test_unknown_persona_falls_back_to_default(self):
         self.assertIsNone(personas.get_persona("unknown"))
         self.assertFalse(personas.is_persona_id("unknown"))
         self.assertIsNone(personas.allowed_tools("unknown"))
-        config._runtime_overrides.pop("system_prompt", None)
+        config._runtime_overrides.pop("assistant_system_prompt", None)
         self.assertEqual(
             personas.persona_system_prompt("unknown"),
-            personas.settings.agent_system_prompt,
+            personas.ASSISTANT_DEFAULT_PROMPT,
         )
 
     def test_local_engine_variants(self):
@@ -150,6 +150,8 @@ class RouterEdgeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_resolve_classifier_paths(self):
         config._runtime_overrides["auto_switch_enabled"] = True
+        # When default_persona is otto, first turn without keywords invokes classifier.
+        config._runtime_overrides["default_persona"] = "otto"
         with patch.object(
             router, "classify_persona", AsyncMock(return_value="steve")
         ):
@@ -157,6 +159,7 @@ class RouterEdgeTest(unittest.IsolatedAsyncioTestCase):
                 requested="auto", active_persona=None, message="hello there"
             )
         self.assertEqual((persona, reason), ("steve", "classifier"))
+        config._runtime_overrides.pop("default_persona", None)
 
         with patch.object(
             router, "classify_persona", AsyncMock(return_value="otto")
@@ -184,7 +187,7 @@ class RouterEdgeTest(unittest.IsolatedAsyncioTestCase):
             persona, reason = await router.resolve_persona(
                 requested="auto", active_persona=None, message="hello there"
             )
-        self.assertEqual((persona, reason), ("otto", "default"))
+        self.assertEqual((persona, reason), ("assistant", "default"))
 
         with patch.object(
             router, "classify_persona", AsyncMock(return_value=None)

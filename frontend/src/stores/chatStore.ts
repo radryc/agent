@@ -86,7 +86,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   ws: null,
   agentConnected: false,
   activeAgent: "local",
-  activePersona: "auto",
+  activePersona: "assistant",
   streamPersona: null,
   streamEngine: null,
   publicUrls: {},
@@ -115,6 +115,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }
       })
       .catch(() => {});
+      }
+
+      if (msg.type === "open_url" && msg.url) {
+        const label = msg.title || msg.url;
+        set((s) => ({
+          streamContent:
+            (s.streamContent ? `${s.streamContent}\n\n` : "") +
+            `> **Open Link:** [${label}](${msg.url})\n\n`,
+        }));
       }
 
       if (msg.type === "persona") {
@@ -301,7 +310,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
 
       if (msg.type === "terminal_error") {
-        set({ terminalConnected: false, isStreaming: false });
+        const detail = msg.data || "Terminal is unavailable.";
+        set((s) => ({
+          terminalConnected: false,
+          isStreaming: false,
+          streamError: detail,
+          execOutput: s.execOutput + `\r\n\x1b[31m${detail}\x1b[0m\r\n`,
+        }));
       }
     };
 

@@ -417,6 +417,19 @@ def profile_supports_grammar(profile: str = "local") -> bool:
         return False
 
 
+def profile_supports_native_tools(profile: str = "local") -> bool:
+    """Return True when the profile supports OpenAI-standard `tools` / `tool_calls`."""
+    try:
+        cfg = _profile_config(profile)
+    except ValueError:
+        return False
+    if "supports_native_tools" in cfg:
+        return bool(cfg["supports_native_tools"])
+    # External / named provider profiles support native function calling by default;
+    # local llama.cpp stays on GBNF grammar + JSON-line unless opted in.
+    return bool(is_external_llm_url(str(cfg.get("base_url") or "")))
+
+
 def profile_available(profile: str = "local") -> bool:
     """Cheap configuration check (does not probe the network)."""
     requested = str(profile or "local").strip() or "local"
@@ -577,20 +590,28 @@ async def chat_completion(
     stream: bool = True,
     profile: str = "local",
     grammar: str | None = None,
+    model_override: str | None = None,
+    tools: list[dict] | None = None,
+    tool_choice: str | None = None,
 ) -> AsyncIterator[str] | str:
     client, config = _get_client(profile)
+    effective_model = str(model_override or "").strip() or config["model"]
     outgoing_messages = (
         _redact_messages(messages)
         if is_external_llm_url(config.get("base_url", ""))
         else messages
     )
     payload: dict = {
-        "model": config["model"],
+        "model": effective_model,
         "messages": outgoing_messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
         "stream": stream,
     }
+    if tools:
+        payload["tools"] = tools
+        if tool_choice:
+            payload["tool_choice"] = tool_choice
     extra = config.get("extra") or {}
     if isinstance(extra, dict):
         for key, value in extra.items():
@@ -615,7 +636,7 @@ async def chat_completion(
         if collector is not None and isinstance(data, dict):
             parsed = _extract_usage_and_timings(data)
             collector.record_call(
-                model=str(data.get("model") or config.get("model") or ""),
+                model=str(data.get("model") or effective_model),
                 prompt_tokens=int(parsed["prompt_tokens"]),
                 completion_tokens=int(parsed["completion_tokens"]),
                 total_tokens=int(parsed["total_tokens"]),
@@ -632,9 +653,73 @@ async def chat_completion(
         client,
         config["chat_path"],
         payload,
-        model_hint=str(config.get("model") or ""),
+        model_hint=str(effective_model),
         messages=outgoing_messages,
     )
+
+
+async def chat_completion_with_tools(
+    messages: list[dict],
+    *,
+    tools: list[dict],
+    tool_choice: str = "auto",
+    temperature: float = 0.7,
+    max_tokens: int = 2048,
+    profile: str = "local",
+    model_override: str | None = None,
+) -> tuple[str, list[dict]]:
+    """Non-streaming chat completion returning (text_content, raw_openai_tool_calls)."""
+    client, config = _get_client(profile)
+    effective_model = str(model_override or "").strip() or config["model"]
+    outgoing_messages = (
+        _redact_messages(messages)
+        if is_external_llm_url(config.get("base_url", ""))
+        else messages
+    )
+    payload: dict = {
+        "model": effective_model,
+        "messages": outgoing_messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": False,
+        "tools": tools,
+        "tool_choice": tool_choice,
+    }
+    extra = config.get("extra") or {}
+    if isinstance(extra, dict):
+        for key, value in extra.items():
+            payload.setdefault(key, value)
+
+    t0 = time.perf_counter()
+    resp = await client.post(config["chat_path"], json=payload)
+    call_ms = (time.perf_counter() - t0) * 1000.0
+    resp.raise_for_status()
+    data = resp.json()
+    message = (data.get("choices") or [{}])[0].get("message") or {}
+    content = message.get("content")
+    if content is None:
+        content = ""
+    text_out = str(content)
+    tool_calls = message.get("tool_calls") or []
+    if not isinstance(tool_calls, list):
+        tool_calls = []
+
+    collector = get_active_turn_stats()
+    if collector is not None and isinstance(data, dict):
+        parsed = _extract_usage_and_timings(data)
+        collector.record_call(
+            model=str(data.get("model") or effective_model),
+            prompt_tokens=int(parsed["prompt_tokens"]),
+            completion_tokens=int(parsed["completion_tokens"]),
+            total_tokens=int(parsed["total_tokens"]),
+            call_ms=call_ms,
+            predicted_ms=float(parsed["predicted_ms"]),
+            prompt_ms=float(parsed["prompt_ms"]),
+            predicted_per_second=float(parsed["predicted_per_second"]),
+            content_text=text_out,
+            messages=outgoing_messages,
+        )
+    return text_out, tool_calls
 
 
 async def _stream_tokens(

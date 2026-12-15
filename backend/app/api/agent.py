@@ -5,7 +5,7 @@ import logging
 from fastapi import APIRouter, Depends
 
 from app.agent.opencode import is_opencode_available, list_opencode_models, list_opencode_providers
-from app.agent.personas import list_personas, resolve_engine
+from app.agent.personas import default_persona_id, list_personas, resolve_engine
 from app.agent import sim_memory
 from app.agent import steve_harness
 from app.agent.workspace import workspace_snapshot
@@ -50,6 +50,7 @@ async def agent_status():
         })
 
     return {
+        "default_persona": default_persona_id(),
         "personas": personas,
         "workspace": workspace_snapshot(),
         "llm_mode": llm_mode(),

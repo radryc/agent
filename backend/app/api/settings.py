@@ -60,6 +60,28 @@ class SettingsPayload(BaseModel):
     steve_verify_exec_enabled: bool | None = None
     steve_harness_path: str | None = None
     steve_sim_path: str | None = None
+    default_persona: str | None = None
+    assistant_engine: str | None = None
+    assistant_system_prompt: str | None = None
+    assistant_max_rounds: int | None = None
+    assistant_workdir: str | None = None
+    assistant_auto_approve_readonly_shell: bool | None = None
+    assistant_include_strata_tools: bool | None = None
+    assistant_browser_enabled: bool | None = None
+    assistant_auto_approve_skill_write: bool | None = None
+    assistant_skills_dirs: str | None = None
+    assistant_writable_skills_dir: str | None = None
+    web_search_provider: str | None = None
+    tavily_api_key: str | None = None
+    brave_search_api_key: str | None = None
+    searxng_base_url: str | None = None
+    web_reader_prefix: str | None = None
+    skill_llm_overrides_json: str | None = None
+    subagent_max_depth: int | None = None
+    subagent_max_parallel: int | None = None
+    subagent_timeout_seconds: int | None = None
+    subagent_max_tokens: int | None = None
+    mcp_servers_json: str | None = None
     auto_switch_enabled: bool | None = None
     auto_push_enabled: bool | None = None
     agent_flow_enabled: bool | None = None
@@ -88,9 +110,11 @@ async def get_settings():
     data = get_all_runtime_settings()
     data["llm_mode_effective"] = llm_mode()
     data["llm_profile"] = default_profile()
-    # Provider blobs may contain API keys; never echo them back.
+    # Provider / MCP blobs may contain API keys; never echo them back.
     data.pop("llm_providers_json", None)
     data["llm_providers_configured"] = bool(get_runtime("llm_providers_json"))
+    data.pop("mcp_servers_json", None)
+    data["mcp_servers_configured"] = bool(get_runtime("mcp_servers_json"))
 
     llm_key = (get_runtime("llm_api_key") or "").strip()
     data["llm_api_key"] = ""
@@ -127,11 +151,25 @@ async def get_settings():
     data["agent_oidc_token_set"] = bool(oidc_token)
     data["agent_oidc_token_masked"] = _mask_secret(oidc_token)
 
-    # Surface the effective (default) Steve prompt so it can be edited.
+    tavily_key = (get_runtime("tavily_api_key") or "").strip()
+    data["tavily_api_key"] = ""
+    data["tavily_api_key_set"] = bool(tavily_key)
+    data["tavily_api_key_masked"] = _mask_secret(tavily_key)
+
+    brave_key = (get_runtime("brave_search_api_key") or "").strip()
+    data["brave_search_api_key"] = ""
+    data["brave_search_api_key_set"] = bool(brave_key)
+    data["brave_search_api_key_masked"] = _mask_secret(brave_key)
+
+    # Surface the effective (default) Steve and Assistant prompts so they can be edited.
     if not str(data.get("steve_system_prompt") or "").strip():
         persona = get_persona("steve")
         if persona is not None:
             data["steve_system_prompt"] = persona.default_prompt
+    if not str(data.get("assistant_system_prompt") or "").strip():
+        persona = get_persona("assistant")
+        if persona is not None:
+            data["assistant_system_prompt"] = persona.default_prompt
 
     data["workspace"] = workspace_snapshot()
     return data
@@ -156,6 +194,8 @@ async def put_settings(payload: SettingsPayload):
         "steve_llm_api_key",
         "agent_oidc_client_secret",
         "agent_oidc_token",
+        "tavily_api_key",
+        "brave_search_api_key",
     ):
         if key in overrides and not str(overrides.get(key) or "").strip():
             overrides.pop(key, None)

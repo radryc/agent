@@ -13,8 +13,10 @@ from app.agent.opencode import run_opencode
 from app.agent.sre_flow import resolve_approval, run_turn
 from app.agent.personas import (
     DEFAULT_PERSONA_ID,
+    default_persona_id,
     engine_profile,
     get_persona,
+    is_persona_id,
     persona_system_prompt,
     resolve_engine,
 )
@@ -41,11 +43,11 @@ async def chat(req: ChatRequest):
         active_persona=active_persona,
         message=req.message,
     )
-    persona = get_persona(persona_id) or get_persona(DEFAULT_PERSONA_ID)
+    persona = get_persona(persona_id) or get_persona(default_persona_id())
     engine = await resolve_engine(persona.id)
     await session_mgr.set_active_persona(session_id, persona.id)
     processed = strip_mention(req.message) or req.message
-    profile = engine_profile(engine.id) if persona.id == "steve" else default_profile()
+    profile = engine_profile(engine.id) if persona.id != "otto" else default_profile()
 
     captured_verdict: dict | None = None
     captured_approval: dict | None = None
@@ -254,7 +256,7 @@ def _normalize_persona_request(data: dict) -> str:
     if persona is None:
         return "auto"
     persona = str(persona).strip().lower()
-    if persona in ("auto", "otto", "steve"):
+    if persona == "auto" or is_persona_id(persona):
         return persona
     return "auto"
 
@@ -273,7 +275,7 @@ async def _handle_agent_message(
         active_persona=active_persona,
         message=user_message,
     )
-    persona = get_persona(persona_id) or get_persona(DEFAULT_PERSONA_ID)
+    persona = get_persona(persona_id) or get_persona(default_persona_id())
     engine = await resolve_engine(persona.id)
     await session_mgr.set_active_persona(session_id, persona.id)
 
@@ -303,12 +305,13 @@ async def _handle_agent_message(
     processed = strip_mention(user_message) or user_message
 
     if persona.id != "steve":
+        profile = engine_profile(engine.id) if persona.id != "otto" else default_profile()
         await _stream_local(
             send_json,
             processed,
             session_id,
             persona_id=persona.id,
-            profile=default_profile(),
+            profile=profile,
         )
         return
 

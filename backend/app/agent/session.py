@@ -59,6 +59,38 @@ class TerminalHistoryRow(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class MemoryRow(Base):
+    __tablename__ = "assistant_memories"
+
+    id = Column(String, primary_key=True)
+    scope = Column(String, index=True, default="user")
+    category = Column(String, index=True, default="fact")
+    key = Column(String, index=True, nullable=True)
+    content = Column(Text, nullable=False)
+    pinned = Column(Integer, default=0)
+    from_untrusted_web = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class SessionSubagentRow(Base):
+    __tablename__ = "session_subagents"
+
+    id = Column(String, primary_key=True)
+    session_id = Column(String, index=True, nullable=False)
+    name = Column(String, index=True, nullable=False)
+    description = Column(Text, default="")
+    system_prompt = Column(Text, default="")
+    llm_profile = Column(String, default="")
+    model = Column(String, default="")
+    tools_json = Column(Text, default="[]")
+    mutating = Column(Integer, default=0)
+    allow_spawn = Column(Integer, default=0)
+    max_rounds = Column(Integer, default=8)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 _engine = None
 _session_factory = None
 
