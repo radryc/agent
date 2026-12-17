@@ -23,10 +23,11 @@ from app.agent.personas import (
 from app.agent.router import resolve_persona, strip_mention
 from app.agent import session as session_mgr
 from app.agent.workspace import fuse_mount_active, mount_root
-from app.auth.api_auth import require_api_auth, require_ws_auth
+from app.auth.api_auth import require_api_auth, require_ws_auth, resolve_ws_principal
 from app.config import settings
 from app.llm.client import default_profile
 from app.terminal.exec import execute_command, get_terminal_manager
+from app.terminal.policy import current_terminal_policy, resolve_terminal_policy
 from app.models.schemas import ChatRequest
 
 logger = logging.getLogger(__name__)
@@ -126,20 +127,36 @@ async def ws_chat(websocket: WebSocket):
                 if not settings.agent_terminal_enabled:
                     await safe_send({"type": "terminal_error", "data": "Terminal is disabled"})
                     continue
+                principal = await resolve_ws_principal(websocket)
+                policy = await resolve_terminal_policy(principal)
+                if not policy.allowed:
+                    await safe_send(
+                        {
+                            "type": "terminal_error",
+                            "data": policy.reason or "Terminal access denied",
+                        }
+                    )
+                    continue
                 requested_session_id = await ensure_session(data.get("session_id"))
                 await safe_send({"type": "session", "session_id": requested_session_id})
 
-                if requested_session_id != terminal_session_id:
-                    await stop_terminal_streaming()
-                    terminal_queue = await terminal_manager.subscribe(requested_session_id)
-                    terminal_session_id = requested_session_id
+                await stop_terminal_streaming()
+                try:
+                    terminal_queue = await terminal_manager.subscribe(
+                        requested_session_id,
+                        policy=policy,
+                    )
+                except RuntimeError as exc:
+                    await safe_send({"type": "terminal_error", "data": str(exc)})
+                    continue
+                terminal_session_id = requested_session_id
 
-                    async def sender(queue: asyncio.Queue[dict]):
-                        while True:
-                            msg = await queue.get()
-                            await safe_send(msg)
+                async def sender(queue: asyncio.Queue[dict]):
+                    while True:
+                        msg = await queue.get()
+                        await safe_send(msg)
 
-                    terminal_sender_task = asyncio.create_task(sender(terminal_queue))
+                terminal_sender_task = asyncio.create_task(sender(terminal_queue))
                 continue
 
             if msg_type == "terminal_input":
@@ -176,6 +193,16 @@ async def ws_chat(websocket: WebSocket):
                 if not settings.agent_terminal_enabled:
                     await safe_send({"type": "error", "data": "Terminal execution is disabled"})
                     continue
+                principal = await resolve_ws_principal(websocket)
+                policy = await resolve_terminal_policy(principal)
+                if not policy.allowed:
+                    await safe_send(
+                        {
+                            "type": "error",
+                            "data": policy.reason or "Terminal access denied",
+                        }
+                    )
+                    continue
                 user_message = data.get("data", "")
                 session_id = data.get("session_id")
                 if not user_message:
@@ -183,12 +210,15 @@ async def ws_chat(websocket: WebSocket):
                     continue
                 session_id = await ensure_session(session_id)
                 await safe_send({"type": "session", "session_id": session_id})
+                policy_token = current_terminal_policy.set(policy)
                 try:
                     async for msg in execute_command(user_message, session_id):
                         await safe_send(msg)
                 except Exception as e:
                     logger.exception("Error executing command")
                     await safe_send({"type": "error", "data": str(e)})
+                finally:
+                    current_terminal_policy.reset(policy_token)
                 continue
 
             if msg_type == "approval":

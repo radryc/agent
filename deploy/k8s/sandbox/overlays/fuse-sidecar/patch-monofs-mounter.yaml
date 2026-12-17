@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lagent-sandbox
+spec:
+  template:
+    spec:
+      containers:
+        - name: monofs-mounter
+          image: lagent-monofs-mounter:latest
+          env:
+            - name: MONOFS_MOUNTER_MODE
+              value: fuse
+            - name: MONOFS_ROUTER
+              value: monofs-router.monofs.svc.cluster.local:8080
+            - name: MONOFS_MOUNT
+              value: /workspace
+            - name: MONOFS_OVERLAY
+              value: /data/monofs-overlay
+          securityContext:
+            # Required by Kubernetes only for Bidirectional mountPropagation + /dev/fuse.
+            privileged: true
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+              mountPropagation: Bidirectional
+            - name: monofs-overlay
+              mountPath: /data/monofs-overlay
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+        - name: sandbox-ro
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+              readOnly: true
+              mountPropagation: HostToContainer
+            - name: tmp-ro
+              mountPath: /tmp
+
+        - name: sandbox-rw
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+              readOnly: false
+              mountPropagation: HostToContainer
+            - name: tmp-rw
+              mountPath: /tmp
+
+      volumes:
+        # Private to monofs-mounter; keeps session.sock out of sandbox-ro/sandbox-rw.
+        - name: monofs-overlay
+          emptyDir: {}

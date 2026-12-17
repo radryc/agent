@@ -13,6 +13,7 @@ Environment contract::
     STRATA_TLS_CA_FILE=/var/run/secrets/strata-tls/ca.crt
     STRATA_TLS_SERVER_NAME=
     STRATA_TLS_REQUIRE_CLIENT_CERT=true|false
+    STRATA_TLS_PQC=off|preferred|required
 
 ``off`` is the default and preserves the previous plaintext behavior.  In
 ``required`` mode the certificate, key, and CA files must exist and scheme-less
@@ -28,17 +29,31 @@ stricter mTLS mode is an explicit opt-in here.
 
 from __future__ import annotations
 
+import logging
 import os
 import ssl
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+logger = logging.getLogger(__name__)
+
 MODE_OFF = "off"
 MODE_OPTIONAL = "optional"
 MODE_REQUIRED = "required"
 
 VALID_MODES = frozenset({MODE_OFF, MODE_OPTIONAL, MODE_REQUIRED})
+
+PQC_OFF = "off"
+PQC_PREFERRED = "preferred"
+PQC_REQUIRED = "required"
+
+VALID_PQC_POLICIES = frozenset({PQC_OFF, PQC_PREFERRED, PQC_REQUIRED})
+
+PQC_PREFERRED_GROUPS = "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:X25519:P-256"
+PQC_REQUIRED_GROUPS = "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024"
+
+_PQ_WARNED = False
 
 DEFAULT_TLS_DIR = "/var/run/secrets/strata-tls"
 DEFAULT_CERT_FILE = f"{DEFAULT_TLS_DIR}/tls.crt"
@@ -66,6 +81,7 @@ class TLSSettings:
     # ``optional`` mode may keep the listener in plaintext when no certificate
     # is available.  Every other TLS-bearing mode sets this to True.
     serve_tls: bool = False
+    pqc: str = PQC_PREFERRED
 
     @property
     def enabled(self) -> bool:
@@ -95,10 +111,75 @@ def _is_file(path: str) -> bool:
         return False
 
 
-_VERIFY_CONTEXT_CACHE: dict[tuple[str, int], ssl.SSLContext] = {}
+_VERIFY_CONTEXT_CACHE: dict[tuple[str, int, str], ssl.SSLContext] = {}
 
 
-def _verify_context(ca_file: str) -> ssl.SSLContext:
+def parse_tls_pqc(value: str | None) -> str:
+    """Parse ``STRATA_TLS_PQC``; an empty value defaults to ``preferred``."""
+    policy = str(value or "").strip().lower()
+    if not policy:
+        return PQC_PREFERRED
+    if policy not in VALID_PQC_POLICIES:
+        raise TLSConfigError(
+            f"invalid STRATA_TLS_PQC {policy!r} (want off, preferred or required)"
+        )
+    return policy
+
+
+def runtime_supports_pq_groups() -> bool:
+    """Return True when the underlying OpenSSL runtime accepts ML-KEM groups."""
+    ctx = ssl.create_default_context()
+    set_groups = getattr(ctx, "set_groups", None)
+    if not callable(set_groups):
+        return False
+    try:
+        set_groups(PQC_REQUIRED_GROUPS)
+    except (ssl.SSLError, ValueError, NotImplementedError, OSError):
+        return False
+    return True
+
+
+def apply_pqc_to_context(ctx: ssl.SSLContext, pqc: str) -> bool:
+    """Apply the ``STRATA_TLS_PQC`` policy to an ``ssl.SSLContext``.
+
+    Returns True when hybrid PQ groups were configured on ``ctx``, False when
+    the policy is ``off`` or when ``preferred`` falls back to TLS 1.3 without
+    PQ groups on older OpenSSL (< 3.5) runtimes.  ``required`` always fails
+    closed with ``TLSConfigError`` if the runtime lacks ML-KEM support.
+    """
+    global _PQ_WARNED
+    policy = parse_tls_pqc(pqc)
+    if policy == PQC_OFF:
+        return False
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    groups = PQC_REQUIRED_GROUPS if policy == PQC_REQUIRED else PQC_PREFERRED_GROUPS
+    set_groups = getattr(ctx, "set_groups", None)
+    if callable(set_groups):
+        try:
+            set_groups(groups)
+            return True
+        except (ssl.SSLError, ValueError, NotImplementedError, OSError) as exc:
+            if policy == PQC_REQUIRED:
+                raise TLSConfigError(
+                    "STRATA_TLS_PQC=required needs an OpenSSL 3.5+ runtime with "
+                    f"X25519MLKEM768 support: {exc}"
+                ) from exc
+    elif policy == PQC_REQUIRED:
+        raise TLSConfigError(
+            "STRATA_TLS_PQC=required needs an OpenSSL 3.5+ runtime with "
+            "X25519MLKEM768 support (SSLContext.set_groups is unavailable)"
+        )
+    if not _PQ_WARNED:
+        logger.warning(
+            "OpenSSL runtime (%s) does not support hybrid ML-KEM groups; "
+            "enforcing TLS 1.3 under STRATA_TLS_PQC=preferred",
+            ssl.OPENSSL_VERSION,
+        )
+        _PQ_WARNED = True
+    return False
+
+
+def _verify_context(ca_file: str, pqc: str = PQC_PREFERRED) -> ssl.SSLContext:
     """Return a client context that trusts the default roots *and* ``ca_file``.
 
     ``ssl.create_default_context()`` loads the system trust store and
@@ -108,11 +189,13 @@ def _verify_context(ca_file: str) -> ssl.SSLContext:
     """
     path = Path(ca_file).expanduser()
     stat = path.stat()
-    cache_key = (str(path), stat.st_mtime_ns)
+    policy = parse_tls_pqc(pqc)
+    cache_key = (str(path), stat.st_mtime_ns, policy)
     context = _VERIFY_CONTEXT_CACHE.get(cache_key)
     if context is None:
         context = ssl.create_default_context()
         context.load_verify_locations(cafile=str(path))
+        apply_pqc_to_context(context, policy)
         # Rotation replaces the cached context instead of accumulating stale ones.
         _VERIFY_CONTEXT_CACHE.clear()
         _VERIFY_CONTEXT_CACHE[cache_key] = context
@@ -176,6 +259,7 @@ def load_tls_settings(env: Mapping[str, object] | None = None) -> TLSSettings:
         name="STRATA_TLS_REQUIRE_CLIENT_CERT",
         default=False,
     )
+    pqc = parse_tls_pqc(_env_value(source, "STRATA_TLS_PQC"))
 
     if mode == MODE_OFF:
         return TLSSettings(
@@ -186,6 +270,7 @@ def load_tls_settings(env: Mapping[str, object] | None = None) -> TLSSettings:
             server_name=server_name,
             require_client_cert=False,
             serve_tls=False,
+            pqc=pqc,
         )
 
     cert_explicit = bool(_env_value(source, "STRATA_TLS_CERT_FILE"))
@@ -222,6 +307,12 @@ def load_tls_settings(env: Mapping[str, object] | None = None) -> TLSSettings:
             f"STRATA_TLS_CA_FILE: {ca_file!r}"
         )
 
+    if serve_tls and pqc == PQC_REQUIRED and not runtime_supports_pq_groups():
+        raise TLSConfigError(
+            "STRATA_TLS_PQC=required needs an OpenSSL 3.5+ runtime with "
+            "X25519MLKEM768 support"
+        )
+
     return TLSSettings(
         mode=mode,
         cert_file=cert_file,
@@ -230,6 +321,7 @@ def load_tls_settings(env: Mapping[str, object] | None = None) -> TLSSettings:
         server_name=server_name,
         require_client_cert=require_client_cert,
         serve_tls=serve_tls,
+        pqc=pqc,
     )
 
 
@@ -243,10 +335,17 @@ def uvicorn_tls_kwargs(
     if not cfg.serve_tls:
         return {}
 
+    if cfg.pqc == PQC_REQUIRED and not runtime_supports_pq_groups():
+        raise TLSConfigError(
+            "STRATA_TLS_PQC=required needs an OpenSSL 3.5+ runtime with "
+            "X25519MLKEM768 support"
+        )
+
     kwargs: dict[str, object] = {
         "ssl_certfile": cfg.cert_file,
         "ssl_keyfile": cfg.key_file,
         "ssl_cert_reqs": ssl.CERT_REQUIRED if cfg.require_client_cert else ssl.CERT_NONE,
+        "ssl_version": ssl.PROTOCOL_TLS_SERVER,
     }
     if _is_file(cfg.ca_file):
         kwargs["ssl_ca_certs"] = cfg.ca_file
@@ -272,7 +371,7 @@ def http_verify(
     """
     cfg = settings or load_tls_settings(env)
     if cfg.ca_file and _is_file(cfg.ca_file):
-        return _verify_context(cfg.ca_file)
+        return _verify_context(cfg.ca_file, cfg.pqc)
     return True
 
 

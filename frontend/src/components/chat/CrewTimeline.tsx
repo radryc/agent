@@ -60,18 +60,18 @@ export default function CrewTimeline() {
           <span className="font-semibold uppercase tracking-[0.12em] text-gray-500">
             Crew execution
           </span>
-          <span className="rounded-full bg-dark-600 px-2 py-0.5 font-mono text-[10px] text-gray-300">
+          <span className="rounded-full bg-dark-600 px-2 py-0.5 font-mono text-[12px] text-gray-300">
             {agents.length} agent{agents.length === 1 ? "" : "s"}
           </span>
-          <span className="hidden truncate text-[10px] text-gray-500 sm:inline">
+          <span className="hidden truncate text-[12px] text-gray-500 sm:inline">
             {phases.join(" → ")}
           </span>
-          <span className="ml-auto text-[10px] text-gray-500">{activeCrewSteps.length} steps</span>
+          <span className="ml-auto text-[12px] text-gray-500">{activeCrewSteps.length} steps</span>
         </button>
         <button
           type="button"
           onClick={clearCrewTrace}
-          className="rounded px-1.5 py-0.5 text-[10px] text-gray-500 hover:bg-dark-600 hover:text-gray-300"
+          className="rounded px-1.5 py-0.5 text-[12px] text-gray-500 hover:bg-dark-600 hover:text-gray-300"
         >
           clear
         </button>
@@ -83,11 +83,11 @@ export default function CrewTimeline() {
             {activeCrewSteps.map((step, index) => (
               <details
                 key={`${step.ts}-${index}`}
-                className="rounded border border-dark-600/70 bg-dark-900/50 px-2 py-1 font-mono text-[10px]"
+                className="rounded border border-dark-600/70 bg-dark-900/50 px-2 py-1 font-mono text-[12px]"
               >
                 <summary className="flex cursor-pointer list-none items-center gap-2">
                   <StatusIcon status={step.status} />
-                  <span className="rounded bg-dark-700 px-1 py-0.5 text-[9px] text-gray-400">
+                  <span className="rounded bg-dark-700 px-1 py-0.5 text-[12px] text-gray-400">
                     {phaseLabel(step.agent_id, step.task_name)}
                   </span>
                   <span className={`shrink-0 font-semibold ${AGENT_ACCENT[step.agent_id] || "text-gray-300"}`}>
@@ -109,7 +109,7 @@ export default function CrewTimeline() {
                   )}
                 </summary>
                 {step.summary && (
-                  <p className="mt-1 whitespace-pre-wrap border-t border-dark-700 pt-1 text-[10px] text-gray-400">
+                  <p className="mt-1 whitespace-pre-wrap border-t border-dark-700 pt-1 text-[12px] text-gray-400">
                     {step.summary}
                   </p>
                 )}

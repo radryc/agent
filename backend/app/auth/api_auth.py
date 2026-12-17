@@ -3,6 +3,8 @@ from __future__ import annotations
 import base64
 import json
 import secrets
+from dataclasses import dataclass
+from typing import Literal
 
 from fastapi import HTTPException, Request, WebSocket, status
 
@@ -122,3 +124,56 @@ async def require_ws_auth(websocket: WebSocket) -> bool:
         return True
     await websocket.close(code=1008, reason="Unauthorized")
     return False
+
+
+@dataclass(frozen=True)
+class AuthPrincipal:
+    """Resolved caller identity for policy decisions."""
+
+    kind: Literal["api_token", "oidc_user", "dev", "anonymous"]
+    subject: str
+    is_admin: bool
+    bearer_token: str = ""
+
+
+async def resolve_request_principal(request: Request) -> AuthPrincipal:
+    """Resolve the caller principal for an authenticated HTTP request."""
+    if not settings.agent_auth_required:
+        return AuthPrincipal(kind="dev", subject="dev", is_admin=True)
+    bearer = _extract_bearer_token(request.headers.get("authorization"))
+    if _matches_api_token(bearer):
+        return AuthPrincipal(kind="api_token", subject="api_token", is_admin=True)
+    if await _has_valid_oidc_session():
+        token = oidc._user_state.access_token or ""
+        subject = oidc._user_state.subject or "oidc-user"
+        return AuthPrincipal(
+            kind="oidc_user",
+            subject=subject,
+            is_admin=_oidc_user_is_admin(),
+            bearer_token=token,
+        )
+    return AuthPrincipal(kind="anonymous", subject="", is_admin=False)
+
+
+async def resolve_ws_principal(websocket: WebSocket) -> AuthPrincipal:
+    """Resolve the caller principal for an already-accepted WebSocket."""
+    if not settings.agent_auth_required:
+        return AuthPrincipal(kind="dev", subject="dev", is_admin=True)
+    if _matches_api_token(websocket.query_params.get("token")) or _matches_api_token(
+        _extract_bearer_token(websocket.headers.get("authorization"))
+    ):
+        return AuthPrincipal(kind="api_token", subject="api_token", is_admin=True)
+    cookie_value = websocket.cookies.get("lagent_sso")
+    if (
+        verify_session_marker(cookie_value, oidc.session_marker())
+        and await _has_valid_oidc_session()
+    ):
+        token = oidc._user_state.access_token or ""
+        subject = oidc._user_state.subject or "oidc-user"
+        return AuthPrincipal(
+            kind="oidc_user",
+            subject=subject,
+            is_admin=_oidc_user_is_admin(),
+            bearer_token=token,
+        )
+    return AuthPrincipal(kind="anonymous", subject="", is_admin=False)

@@ -1,3 +1,4 @@
+import type { TerminalPolicyStatus } from "../types";
 import type {
   NightwatchActivityResponse,
   NightwatchAssignment,
@@ -385,6 +386,7 @@ export const api = {
     request<{
       personas: PersonaStatus[];
       workspace: WorkspaceStatus;
+      terminal?: TerminalPolicyStatus;
       auto_switch_enabled: boolean;
       auto_push_enabled: boolean;
       agent_flow_enabled: boolean;

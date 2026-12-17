@@ -48,7 +48,7 @@ export default function ChatInput() {
             className="w-full resize-none rounded-xl border border-dark-500 bg-dark-700 px-4 py-3 text-sm text-gray-100 placeholder-gray-500 focus:border-accent-blue focus:outline-none focus:ring-1 focus:ring-accent-blue/50 disabled:opacity-50 transition-colors"
           />
           {text.length > 0 && (
-            <span className="absolute bottom-1 right-3 text-[10px] text-gray-600">
+            <span className="absolute bottom-1 right-3 text-[12px] text-gray-600">
               {text.length}
             </span>
           )}
@@ -64,7 +64,7 @@ export default function ChatInput() {
         </button>
       </div>
 
-      <p className="text-center text-[10px] text-gray-600 mt-2">
+      <p className="text-center text-[12px] text-gray-600 mt-2">
         Enter to send · Shift+Enter for a new line · Ctrl+E opens the shell
       </p>
     </div>

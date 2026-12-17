@@ -32,7 +32,7 @@ export default function SsoStatusButton() {
   if (error) {
     return (
       <span
-        className="flex items-center gap-1.5 text-[10px] text-red-400"
+        className="flex items-center gap-1.5 text-[12px] text-red-400"
         title={error}
       >
         <ShieldAlert size={11} />
@@ -43,7 +43,7 @@ export default function SsoStatusButton() {
 
   if (!status) {
     return (
-      <span className="flex items-center gap-1.5 text-[10px] text-gray-600">
+      <span className="flex items-center gap-1.5 text-[12px] text-gray-600">
         <Loader2 size={11} className="animate-spin" />
         SSO
       </span>
@@ -53,7 +53,7 @@ export default function SsoStatusButton() {
   if (status.authenticated_as_user) {
     return (
       <span
-        className="flex items-center gap-1.5 text-[10px] text-emerald-400"
+        className="flex items-center gap-1.5 text-[12px] text-emerald-400"
         title={`Signed in to ${status.issuer || "SSO"} as ${status.subject || "user"}`}
       >
         <ShieldCheck size={11} />
@@ -65,7 +65,7 @@ export default function SsoStatusButton() {
   return (
     <button
       onClick={signIn}
-      className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[10px] text-amber-400 transition-colors hover:bg-dark-700 hover:text-amber-300"
+      className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[12px] text-amber-400 transition-colors hover:bg-dark-700 hover:text-amber-300"
       title="Sign in with the same SSO identity used by Guardian and MonoFS."
     >
       <LogIn size={11} />

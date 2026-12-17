@@ -15,6 +15,7 @@ import type { Mode } from "../../types";
 
 export interface TerminalHandle {
   write: (text: string) => void;
+  writeRaw: (text: string) => void;
   writeln: (text: string) => void;
   clear: () => void;
   focus: () => void;
@@ -212,6 +213,9 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(
       write: (text: string) => {
         xtermRef.current?.write(text.replace(/\n/g, "\r\n"));
       },
+      writeRaw: (text: string) => {
+        xtermRef.current?.write(text);
+      },
       writeln: (text: string) => {
         xtermRef.current?.write(text.replace(/\n/g, "\r\n") + "\r\n");
       },
@@ -293,7 +297,9 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(
       term.loadAddon(fitAddon);
 
       try {
-        term.loadAddon(new WebglAddon());
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => webgl.dispose());
+        term.loadAddon(webgl);
       } catch {
         // fallback to canvas
       }
@@ -301,6 +307,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(
       term.loadAddon(new WebLinksAddon());
 
       term.open(containerRef.current);
+      term.focus();
       let fitFrame = 0;
       const fitAndNotify = () => {
         if (fitFrame) {
@@ -414,6 +421,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(
     useEffect(() => {
       if (mode === "terminal") {
         onTerminalStart();
+        xtermRef.current?.focus();
       }
     }, [mode, onTerminalStart]);
 
@@ -437,7 +445,9 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(
     return (
       <div
         ref={containerRef}
-        className="w-full h-full"
+        tabIndex={0}
+        onClick={() => xtermRef.current?.focus()}
+        className="w-full h-full outline-none"
         style={{ backgroundColor: "#0a0a0f" }}
       />
     );

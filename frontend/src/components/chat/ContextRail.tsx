@@ -21,6 +21,9 @@ export default function ContextRail() {
     mode,
     cwd,
     terminalConnected,
+    terminalError,
+    terminalPolicy,
+    agentConnected,
     terminalHistory,
     activeCrewSteps,
     pendingApprovals,
@@ -36,21 +39,21 @@ export default function ContextRail() {
   return (
     <aside className="hidden w-64 shrink-0 flex-col border-l border-dark-600 bg-dark-800/70 xl:flex">
       <div className="border-b border-dark-600 px-4 py-4">
-        <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">
+        <div className="text-[12px] font-bold uppercase tracking-[0.12em] text-gray-500">
           Session context
         </div>
         <h2 className="mt-2 flex items-center gap-2 text-sm font-semibold text-gray-200">
           <MessageSquare size={14} className="text-accent-blue" />
           <span className="truncate">{session?.title || "New chat"}</span>
         </h2>
-        <p className="mt-1 font-mono text-[10px] text-gray-500">
+        <p className="mt-1 font-mono text-[12px] text-gray-500">
           {activeSessionId?.slice(0, 8) || "not started"}
         </p>
       </div>
 
       <div className="space-y-4 px-4 py-4">
         <div>
-          <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">
+          <div className="mb-1 text-[12px] font-bold uppercase tracking-[0.12em] text-gray-500">
             Persona
           </div>
           <div className="flex items-center gap-2 text-sm text-gray-300">
@@ -60,7 +63,7 @@ export default function ContextRail() {
         </div>
 
         <div>
-          <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">
+          <div className="mb-1 text-[12px] font-bold uppercase tracking-[0.12em] text-gray-500">
             Crew pipeline
           </div>
           {activeCrewSteps.length === 0 ? (
@@ -71,7 +74,7 @@ export default function ContextRail() {
                 (step) => (
                   <li
                     key={step.agent_id}
-                    className="flex items-center gap-2 rounded border border-dark-600 bg-dark-900/60 px-2 py-1 text-[10px]"
+                    className="flex items-center gap-2 rounded border border-dark-600 bg-dark-900/60 px-2 py-1 text-[12px]"
                   >
                     <Layers size={12} className="shrink-0 text-accent-cyan" />
                     <span className="truncate text-gray-300">{step.agent_name}</span>
@@ -92,7 +95,7 @@ export default function ContextRail() {
             </ul>
           )}
           {pendingApprovals.length > 0 && (
-            <div className="mt-2 flex items-center gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
+            <div className="mt-2 flex items-center gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[12px] text-amber-200">
               <ShieldAlert size={12} />
               {pendingApprovals.length} approval request
               {pendingApprovals.length === 1 ? "" : "s"} waiting
@@ -102,17 +105,17 @@ export default function ContextRail() {
 
         {latestVerdict && (
           <div>
-            <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">
+            <div className="mb-1 text-[12px] font-bold uppercase tracking-[0.12em] text-gray-500">
               Active diagnosis
             </div>
-            <div className="space-y-1.5 rounded border border-dark-600 bg-dark-900/60 px-2.5 py-2 text-[11px]">
+            <div className="space-y-1.5 rounded border border-dark-600 bg-dark-900/60 px-2.5 py-2 text-[12px]">
               <div className="truncate font-mono text-gray-200">
                 {latestVerdict.root_cause_partition
                   ? `${latestVerdict.root_cause_partition}/`
                   : ""}
                 {latestVerdict.root_cause_service || "undetermined"}
               </div>
-              <div className="flex items-center justify-between text-[10px] text-gray-400">
+              <div className="flex items-center justify-between text-[12px] text-gray-400">
                 <span>Action: {latestVerdict.recommended_action || "none"}</span>
                 <span>{Math.round((latestVerdict.confidence ?? 0) * 100)}%</span>
               </div>
@@ -121,7 +124,7 @@ export default function ContextRail() {
                   {latestVerdict.golden_signals.map((gs) => (
                     <span
                       key={gs.signal}
-                      className={`rounded px-1.5 py-0.5 text-[9px] uppercase ${
+                      className={`rounded px-1.5 py-0.5 text-[12px] uppercase ${
                         gs.covered
                           ? "bg-emerald-500/15 text-emerald-300"
                           : "bg-amber-500/15 text-amber-300"
@@ -137,22 +140,36 @@ export default function ContextRail() {
         )}
 
         <div>
-          <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">
+          <div className="mb-1 text-[12px] font-bold uppercase tracking-[0.12em] text-gray-500">
             Mode
           </div>
           <div className="flex items-center gap-2 text-sm text-gray-300">
             <Terminal size={14} className={mode === "terminal" ? "text-emerald-400" : "text-accent-purple"} />
             {mode === "terminal" ? "Terminal" : "Agent"}
             {mode === "terminal" && (
-              <span className={`ml-auto text-[10px] ${terminalConnected ? "text-emerald-400" : "text-amber-400"}`}>
-                {terminalConnected ? "connected" : "connecting"}
+              <span
+                className={`ml-auto text-[12px] ${
+                  terminalConnected
+                    ? "text-emerald-400"
+                    : terminalError || (terminalPolicy && !terminalPolicy.allowed)
+                      ? "text-red-400"
+                      : "text-amber-400"
+                }`}
+              >
+                {terminalConnected
+                  ? "connected"
+                  : terminalError || (terminalPolicy && !terminalPolicy.allowed)
+                    ? "blocked"
+                    : !agentConnected
+                      ? "disconnected"
+                      : "connecting"}
               </span>
             )}
           </div>
         </div>
 
         <div>
-          <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">
+          <div className="mb-1 text-[12px] font-bold uppercase tracking-[0.12em] text-gray-500">
             Working directory
           </div>
           <div className="flex items-center gap-2 truncate font-mono text-xs text-gray-400">
@@ -162,7 +179,7 @@ export default function ContextRail() {
         </div>
 
         <div>
-          <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">
+          <div className="mb-1 text-[12px] font-bold uppercase tracking-[0.12em] text-gray-500">
             Recent commands
           </div>
           {terminalHistory.length === 0 ? (
@@ -170,7 +187,7 @@ export default function ContextRail() {
           ) : (
             <ul className="space-y-1">
               {terminalHistory.slice(-5).reverse().map((command, index) => (
-                <li key={`${command}-${index}`} className="truncate rounded border border-dark-600 bg-dark-900/60 px-2 py-1 font-mono text-[10px] text-gray-400">
+                <li key={`${command}-${index}`} className="truncate rounded border border-dark-600 bg-dark-900/60 px-2 py-1 font-mono text-[12px] text-gray-400">
                   {command}
                 </li>
               ))}

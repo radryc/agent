@@ -192,6 +192,7 @@ class UvicornKwargsTest(unittest.TestCase):
                 "ssl_keyfile": str(self.key),
                 "ssl_ca_certs": str(self.ca),
                 "ssl_cert_reqs": ssl.CERT_NONE,
+                "ssl_version": ssl.PROTOCOL_TLS_SERVER,
             },
         )
 
@@ -370,6 +371,74 @@ class ServerLauncherTest(unittest.TestCase):
             rc = server.main([])
         self.assertEqual(rc, 2)
         run.assert_not_called()
+
+
+class PQCTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.cert = self.dir / "tls.crt"
+        self.key = self.dir / "tls.key"
+        self.ca = self.dir / "ca.crt"
+        for path in (self.cert, self.key):
+            path.write_text("test\n")
+        _write_test_ca(self.ca)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _env(self, **overrides):
+        env = {
+            "STRATA_TLS_MODE": "required",
+            "STRATA_TLS_CERT_FILE": str(self.cert),
+            "STRATA_TLS_KEY_FILE": str(self.key),
+            "STRATA_TLS_CA_FILE": str(self.ca),
+        }
+        env.update(overrides)
+        return env
+
+    def test_parse_tls_pqc(self):
+        self.assertEqual(tls.parse_tls_pqc(""), tls.PQC_PREFERRED)
+        self.assertEqual(tls.parse_tls_pqc(None), tls.PQC_PREFERRED)
+        self.assertEqual(tls.parse_tls_pqc("OFF"), tls.PQC_OFF)
+        self.assertEqual(tls.parse_tls_pqc("Preferred"), tls.PQC_PREFERRED)
+        self.assertEqual(tls.parse_tls_pqc("REQUIRED"), tls.PQC_REQUIRED)
+        with self.assertRaises(tls.TLSConfigError):
+            tls.parse_tls_pqc("quantum-ish")
+
+    def test_preferred_enforces_tls13_and_applies_groups_when_available(self):
+        ctx = ssl.create_default_context()
+        recorded = []
+
+        def fake_set_groups(groups):
+            recorded.append(groups)
+
+        ctx.set_groups = fake_set_groups  # type: ignore[attr-defined]
+        applied = tls.apply_pqc_to_context(ctx, tls.PQC_PREFERRED)
+        self.assertTrue(applied)
+        self.assertEqual(ctx.minimum_version, ssl.TLSVersion.TLSv1_3)
+        self.assertEqual(recorded, [tls.PQC_PREFERRED_GROUPS])
+
+        ctx_off = ssl.create_default_context()
+        self.assertFalse(tls.apply_pqc_to_context(ctx_off, tls.PQC_OFF))
+
+    def test_required_fails_closed_without_runtime_mlkem_support(self):
+        with patch.object(tls, "runtime_supports_pq_groups", return_value=False):
+            with self.assertRaises(tls.TLSConfigError):
+                tls.load_tls_settings(self._env(STRATA_TLS_PQC="required"))
+
+    def test_required_succeeds_when_runtime_supports_mlkem(self):
+        with patch.object(tls, "runtime_supports_pq_groups", return_value=True):
+            cfg = tls.load_tls_settings(self._env(STRATA_TLS_PQC="required"))
+            self.assertEqual(cfg.pqc, tls.PQC_REQUIRED)
+
+        ctx = ssl.create_default_context()
+        recorded = []
+        ctx.set_groups = lambda groups: recorded.append(groups)  # type: ignore[attr-defined]
+        applied = tls.apply_pqc_to_context(ctx, tls.PQC_REQUIRED)
+        self.assertTrue(applied)
+        self.assertEqual(ctx.minimum_version, ssl.TLSVersion.TLSv1_3)
+        self.assertEqual(recorded, [tls.PQC_REQUIRED_GROUPS])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import {
   BarChart,
@@ -134,6 +134,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshedAt, setRefreshedAt] = useState<Date>(new Date());
+  const pieWrapRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -176,6 +177,21 @@ export default function DashboardPage() {
       ].filter((d) => d.value > 0)
     : [];
 
+  useEffect(() => {
+    const root = pieWrapRef.current;
+    if (!root) return;
+    const mark = () => {
+      root.querySelectorAll('[role="img"]').forEach((el) => {
+        el.setAttribute("role", "presentation");
+        el.removeAttribute("tabindex");
+      });
+    };
+    mark();
+    const observer = new MutationObserver(mark);
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["role"] });
+    return () => observer.disconnect();
+  }, [pieData]);
+
   const barData =
     overview?.partitions.map((p) => ({
       name: p.name.length > 14 ? p.name.slice(0, 12) + "…" : p.name,
@@ -183,6 +199,7 @@ export default function DashboardPage() {
       Healthy: p.healthyAssets,
       Attention: p.attentionAssets,
       Failing: p.failingAssets,
+      total: p.healthyAssets + p.attentionAssets + p.failingAssets,
     })) ?? [];
 
   return (
@@ -190,10 +207,10 @@ export default function DashboardPage() {
       <header className="shrink-0 border-b border-dark-600 bg-[radial-gradient(circle_at_15%_20%,rgba(6,182,212,0.12),transparent_40%),radial-gradient(circle_at_85%_15%,rgba(59,130,246,0.16),transparent_35%)]">
         <div className="px-6 py-4 flex items-center justify-between gap-4">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.22em] text-accent-cyan/80 font-semibold">
+            <p className="text-[12px] uppercase tracking-[0.22em] text-accent-cyan/80 font-semibold">
               AI Agent Dashboard
             </p>
-            <h1 className="text-2xl font-bold text-gray-100 mt-1">OutageOtto Mission Control</h1>
+            <h1 className="text-2xl font-bold text-gray-100 mt-1">Mission Control</h1>
             <p className="text-xs text-gray-500 mt-1">
               {refreshedAt && !loading
                 ? `Live telemetry synced at ${refreshedAt.toLocaleTimeString()}`
@@ -338,7 +355,7 @@ export default function DashboardPage() {
               {agentStatus?.personas.map((persona) => (
                 <span
                   key={persona.id}
-                  className="rounded-full border border-dark-500 bg-dark-800/70 px-2 py-0.5 text-[10px] text-gray-400"
+                  className="rounded-full border border-dark-500 bg-dark-800/70 px-2 py-0.5 text-[12px] text-gray-400"
                   title={persona.engine.detail}
                 >
                   {persona.name}: {persona.engine.label}
@@ -347,7 +364,7 @@ export default function DashboardPage() {
             </div>
             <Link
               to="/nightwatch"
-              className="mt-3 text-[11px] font-medium text-violet-300 hover:text-violet-200"
+              className="mt-3 text-[12px] font-medium text-violet-300 hover:text-violet-200"
             >
               Open Nightwatch timeline →
             </Link>
@@ -361,16 +378,22 @@ export default function DashboardPage() {
               Asset Health
             </h2>
             {pieData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={200}>
+              <>
+              <p className="sr-only">
+                Asset health: {pieData.map((d) => `${d.name} ${d.value}`).join(", ")}.
+              </p>
+              <div ref={pieWrapRef}>
+              <ResponsiveContainer width="100%" height={180}>
                 <PieChart>
                   <Pie
                     data={pieData}
                     cx="50%"
                     cy="50%"
-                    innerRadius={55}
-                    outerRadius={80}
+                    innerRadius={44}
+                    outerRadius={66}
                     paddingAngle={3}
                     dataKey="value"
+                    isAnimationActive={false}
                   >
                     {pieData.map((_, i) => (
                       <Cell key={i} fill={PIE_COLORS[i]} />
@@ -393,8 +416,10 @@ export default function DashboardPage() {
                   />
                 </PieChart>
               </ResponsiveContainer>
+              </div>
+              </>
             ) : (
-              <div className="h-[200px] flex items-center justify-center text-gray-600 text-sm">
+              <div className="h-[180px] flex items-center justify-center text-gray-600 text-sm">
                 No data
               </div>
             )}
@@ -406,24 +431,28 @@ export default function DashboardPage() {
               Assets per Partition
             </h2>
             {barData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={200}>
+              <ResponsiveContainer width="100%" height={220}>
                 <BarChart
                   data={barData}
-                  margin={{ top: 4, right: 8, left: -24, bottom: 0 }}
-                  barSize={14}
-                  barGap={2}
+                  layout="vertical"
+                  margin={{ top: 4, right: 16, left: 8, bottom: 0 }}
+                  barSize={18}
+                  barGap={0}
                 >
                   <XAxis
-                    dataKey="name"
-                    tick={{ fill: "#94a3b8", fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: "#94a3b8", fontSize: 11 }}
+                    type="number"
+                    tick={{ fill: "#94a3b8", fontSize: 12 }}
                     axisLine={false}
                     tickLine={false}
                     allowDecimals={false}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="name"
+                    width={86}
+                    tick={{ fill: "#94a3b8", fontSize: 12 }}
+                    axisLine={false}
+                    tickLine={false}
                   />
                   <Tooltip
                     cursor={{ fill: "#ffffff08" }}
@@ -438,13 +467,20 @@ export default function DashboardPage() {
                       payload?.[0]?.payload?.fullName ?? label
                     }
                   />
-                  <Bar dataKey="Healthy" fill="var(--strata-healthy)" radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="Attention" fill="var(--strata-warning)" radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="Failing" fill="var(--strata-critical)" radius={[3, 3, 0, 0]} />
+                  <Legend
+                    iconType="circle"
+                    iconSize={8}
+                    formatter={(v) => (
+                      <span className="text-xs text-gray-400">{v}</span>
+                    )}
+                  />
+                  <Bar dataKey="Healthy" stackId="a" fill="var(--strata-healthy)" radius={[3, 0, 0, 3]} />
+                  <Bar dataKey="Attention" stackId="a" fill="var(--strata-warning)" />
+                  <Bar dataKey="Failing" stackId="a" fill="var(--strata-critical)" radius={[0, 3, 3, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-[200px] flex items-center justify-center text-gray-600 text-sm">
+              <div className="h-[220px] flex items-center justify-center text-gray-600 text-sm">
                 No data
               </div>
             )}

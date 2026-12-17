@@ -192,6 +192,18 @@ class Settings(BaseSettings):
     # then to a process-local random value.
     agent_session_secret: str = ""
     agent_terminal_enabled: bool = False
+    agent_terminal_require_sandbox: bool = True
+    agent_terminal_sandbox_ro_url: str = ""
+    agent_terminal_sandbox_rw_url: str = ""
+    agent_terminal_sandbox_url: str = ""
+    agent_terminal_sandbox_token: str = ""
+    agent_terminal_egress_proxy_url: str = ""
+    agent_terminal_egress_proxy_secret: str = ""
+    agent_terminal_default_network: str = "none"
+    agent_terminal_policy_cache_ttl: float = 30.0
+    agent_terminal_doctor_admin_fallback: bool = True
+    agent_terminal_doctor_restricted_ro: bool = True
+    agent_terminal_allow_api_token: bool = True
 
     # OIDC / SSO for Doctor, Guardian, and MonoFS calls.
     # Client credentials are the machine-to-machine path; the device flow is
