@@ -120,6 +120,19 @@ services:
       # configure OIDC. AGENT_AUTH_REQUIRED=false is for isolated local dev only.
       AGENT_API_TOKEN: ${AGENT_API_TOKEN:-}
       AGENT_AUTH_REQUIRED: ${AGENT_AUTH_REQUIRED:-true}
+      # Isolated terminal sandbox (disabled by default; policy comes from Doctor /v1/ui/config)
+      AGENT_TERMINAL_ENABLED: ${AGENT_TERMINAL_ENABLED:-false}
+      AGENT_TERMINAL_REQUIRE_SANDBOX: ${AGENT_TERMINAL_REQUIRE_SANDBOX:-true}
+      AGENT_TERMINAL_SANDBOX_RO_URL: ${AGENT_TERMINAL_SANDBOX_RO_URL:-}
+      AGENT_TERMINAL_SANDBOX_RW_URL: ${AGENT_TERMINAL_SANDBOX_RW_URL:-}
+      AGENT_TERMINAL_SANDBOX_URL: ${AGENT_TERMINAL_SANDBOX_URL:-}
+      AGENT_TERMINAL_SANDBOX_TOKEN: ${AGENT_TERMINAL_SANDBOX_TOKEN:-}
+      AGENT_TERMINAL_EGRESS_PROXY_URL: ${AGENT_TERMINAL_EGRESS_PROXY_URL:-}
+      AGENT_TERMINAL_EGRESS_PROXY_SECRET: ${AGENT_TERMINAL_EGRESS_PROXY_SECRET:-}
+      AGENT_TERMINAL_DEFAULT_NETWORK: ${AGENT_TERMINAL_DEFAULT_NETWORK:-none}
+      AGENT_TERMINAL_POLICY_CACHE_TTL: ${AGENT_TERMINAL_POLICY_CACHE_TTL:-30}
+      AGENT_TERMINAL_DOCTOR_ADMIN_FALLBACK: ${AGENT_TERMINAL_DOCTOR_ADMIN_FALLBACK:-true}
+      AGENT_TERMINAL_ALLOW_API_TOKEN: ${AGENT_TERMINAL_ALLOW_API_TOKEN:-true}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://host.docker.internal:14317}
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-agent.agent.lagent-backend}
       OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-guardian.partition=agent,guardian.intent=agent,guardian.asset=lagent-backend,guardian.asset.type=Compute,guardian.identity.kind=managed}
@@ -144,6 +157,7 @@ services:
     restart: unless-stopped
     networks:
       - lagent-net
+      - sandbox-net
 
   frontend:
     <<: *otel-syslog-logging
@@ -164,10 +178,74 @@ services:
     networks:
       - lagent-net
 
+  sandbox-ro:
+    <<: *otel-syslog-logging
+    profiles: ["sandbox"]
+    build:
+      context: ./sandbox
+    container_name: lagent-sandbox-ro
+    command: ["python3", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8098"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    volumes:
+      - sandbox-workspace:/workspace:ro
+    environment:
+      SANDBOX_WORKSPACE_DIR: /workspace
+      SANDBOX_WORKSPACE_MODE: ro
+      SANDBOX_AUTH_REQUIRED: "true"
+      SANDBOX_AUTH_TOKEN: ${AGENT_TERMINAL_SANDBOX_TOKEN:-dev-sandbox-token}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8098/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - sandbox-net
+
+  sandbox-rw:
+    <<: *otel-syslog-logging
+    profiles: ["sandbox"]
+    build:
+      context: ./sandbox
+    container_name: lagent-sandbox-rw
+    command: ["python3", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8099"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m
+    volumes:
+      - sandbox-workspace:/workspace:rw
+    environment:
+      SANDBOX_WORKSPACE_DIR: /workspace
+      SANDBOX_WORKSPACE_MODE: rw
+      SANDBOX_AUTH_REQUIRED: "true"
+      SANDBOX_AUTH_TOKEN: ${AGENT_TERMINAL_SANDBOX_TOKEN:-dev-sandbox-token}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8099/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - sandbox-net
+
 volumes:
   llm-models:
   lagent-data:
+  sandbox-workspace:
 
 networks:
   lagent-net:
     driver: bridge
+  sandbox-net:
+    driver: bridge
+    internal: true

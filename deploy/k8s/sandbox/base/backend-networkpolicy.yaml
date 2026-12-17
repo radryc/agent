@@ -1,0 +1,59 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lagent-backend-egress
+  labels:
+    app: lagent-backend
+spec:
+  podSelector:
+    matchLabels:
+      app: lagent-backend
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8090
+  egress:
+    # DNS resolution (kube-dns / CoreDNS)
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Terminal sandbox (RO/RW endpoints)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: lagent-sandbox
+      ports:
+        - protocol: TCP
+          port: 8098
+        - protocol: TCP
+          port: 8099
+    # In-cluster Strata & local LLM services (lagent-llm, doctor, guardian,
+    # monofs, authentik, otel, nightwatch, opencode).
+    - to:
+        - namespaceSelector: {}
+          podSelector: {}
+    # External LLM providers (HTTPS 443) and host Ollama (11434) while blocking
+    # cloud IMDS (169.254.169.254/32) and link-local metadata ranges.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 11434

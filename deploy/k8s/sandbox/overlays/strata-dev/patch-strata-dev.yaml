@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lagent-sandbox
+spec:
+  template:
+    spec:
+      containers:
+        - name: monofs-mounter
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MONOFS_MOUNTER_MODE
+              value: fuse
+            - name: MONOFS_ROUTER
+              value: monofs-router.strata.svc.cluster.local:9090
+            - name: MONOFS_MOUNT
+              value: /workspace
+            - name: MONOFS_OVERLAY
+              value: /data/monofs-overlay
+            - name: MONOFS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: strata-secrets
+                  key: MONOFS_TOKEN
+                  optional: true
+            - name: MONOFS_PQ_SIGNING_KEY_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: strata-pq
+                  key: client-signing.json
+                  optional: true
+
+        - name: sandbox-ro
+          imagePullPolicy: IfNotPresent
+
+        - name: sandbox-rw
+          imagePullPolicy: IfNotPresent

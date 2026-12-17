@@ -46,16 +46,22 @@ export default function Sidebar({ onClose }: SidebarProps) {
     setActivePersona(persona);
   };
 
+  const closeIfMobile = () => {
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+      onClose();
+    }
+  };
+
   const handleNewChat = async () => {
     const id = await createSession();
     navigate(`/chat/${id}`);
-    onClose();
+    closeIfMobile();
   };
 
   const handleSwitch = async (id: string) => {
     await switchSession(id);
     navigate(`/chat/${id}`);
-    onClose();
+    closeIfMobile();
   };
 
   const handleDelete = async (e: React.MouseEvent, id: string) => {
@@ -97,7 +103,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
         <button
           onClick={() => {
             navigate("/skills");
-            onClose();
+            closeIfMobile();
           }}
           className={`flex items-center gap-2 w-full rounded-lg px-3 py-2 text-sm transition-colors ${
             location.pathname.startsWith("/skills")
@@ -115,7 +121,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
         <button
           onClick={() => {
             navigate("/dashboard");
-            onClose();
+            closeIfMobile();
           }}
           className={`flex items-center gap-2 w-full rounded-lg px-3 py-2 text-sm transition-colors ${
             location.pathname.startsWith("/dashboard")
@@ -133,7 +139,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
         <button
           onClick={() => {
             navigate("/nightwatch");
-            onClose();
+            closeIfMobile();
           }}
           className={`flex items-center gap-2 w-full rounded-lg px-3 py-2 text-sm transition-colors ${
             location.pathname.startsWith("/nightwatch")
@@ -143,7 +149,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
         >
           <Moon size={14} />
           <span className="flex-1 text-left">Nightwatch</span>
-          <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300">
+          <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[12px] font-medium text-violet-300">
             shadow
           </span>
         </button>
@@ -154,7 +160,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
         <button
           onClick={() => {
             navigate("/incidents");
-            onClose();
+            closeIfMobile();
           }}
           className={`flex items-center gap-2 w-full rounded-lg px-3 py-2 text-sm transition-colors ${
             location.pathname.startsWith("/incidents")
@@ -172,7 +178,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
         <button
           onClick={() => {
             navigate("/sessions");
-            onClose();
+            closeIfMobile();
           }}
           className={`flex items-center gap-2 w-full rounded-lg px-3 py-2 text-sm transition-colors ${
             location.pathname.startsWith("/sessions")
@@ -245,7 +251,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
                 aria-current={activeSessionId === s.id ? "page" : undefined}
               >
                 <MessageSquare size={14} className="shrink-0" />
-                <span className="truncate">{s.title}</span>
+                <span className="truncate" title={s.title}>{s.title}</span>
               </button>
             )}
             <button
@@ -278,7 +284,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
         <button
           onClick={() => {
             navigate("/settings");
-            onClose();
+            closeIfMobile();
           }}
           className={`flex items-center gap-2 w-full rounded-lg px-3 py-2 text-sm transition-colors ${
             location.pathname === "/settings"

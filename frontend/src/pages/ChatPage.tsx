@@ -55,6 +55,8 @@ export default function ChatPage() {
     sendTerminalSignal,
     addTerminalHistory,
     terminalConnected,
+    terminalError,
+    terminalPolicy,
     agentConnected,
   } = useChatStore();
 
@@ -124,20 +126,47 @@ export default function ChatPage() {
   }, [agentConnected, activeSessionId, sessionId, location.state]);
 
   // In agent mode the conversation is rendered as chat bubbles. The terminal
-  // is only mounted in terminal mode, where it streams shell output directly.
+  // is mounted in split and terminal views, where it streams shell output directly.
   const prevLenRef = useRef(0);
+  useEffect(() => {
+    prevLenRef.current = 0;
+  }, [view]);
+
   useEffect(() => {
     const term = terminalRef.current;
     if (!term || view === "chat") {
       prevLenRef.current = 0;
       return;
     }
+    if (execOutput.length < prevLenRef.current) {
+      prevLenRef.current = 0;
+    }
     const delta = execOutput.slice(prevLenRef.current);
     if (delta) {
-      term.write(delta);
+      term.writeRaw(delta);
       prevLenRef.current = execOutput.length;
     }
   }, [execOutput, view]);
+
+  // Ensure terminal starts when agentConnected arrives in split or terminal view.
+  useEffect(() => {
+    if (
+      (view === "terminal" || view === "split") &&
+      agentConnected &&
+      !terminalConnected &&
+      !terminalError
+    ) {
+      startTerminal();
+    }
+  }, [view, agentConnected, terminalConnected, terminalError, startTerminal]);
+
+  // Focus xterm whenever the PTY connects while a terminal pane is visible.
+  useEffect(() => {
+    if (terminalConnected && (view === "terminal" || view === "split")) {
+      const id = window.requestAnimationFrame(() => terminalRef.current?.focus());
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [terminalConnected, view]);
 
   // Ctrl+E toggles between the rich workspace and the terminal view.
   useEffect(() => {
@@ -241,7 +270,7 @@ export default function ChatPage() {
         ) : (
           <button
             type="button"
-            className="font-mono text-[11px] text-gray-300 transition-colors hover:text-accent-blue"
+            className="font-mono text-[12px] text-gray-300 transition-colors hover:text-accent-blue"
             title="Double-click to rename"
             onDoubleClick={() => {
               if (activeSessionId) {
@@ -278,7 +307,7 @@ export default function ChatPage() {
                         ? "Pin Outage Otto for SRE diagnostics"
                         : `Auto-route (${personaLabel})`
                 }
-                className={`rounded px-1.5 py-0.5 text-[10px] font-medium capitalize transition-colors ${
+                className={`rounded px-1.5 py-0.5 text-[12px] font-medium capitalize transition-colors ${
                   selected ? activeStyle : "text-gray-500 hover:text-gray-300"
                 }`}
               >
@@ -288,35 +317,84 @@ export default function ChatPage() {
           })}
         </div>
         {streamEngine && (
-          <span className="hidden md:inline text-gray-600 text-[10px]">{streamEngine}</span>
+          <span className="hidden md:inline text-gray-600 text-[12px]">{streamEngine}</span>
         )}
         <span className="text-gray-700">|</span>
         <span className="text-gray-500">View</span>
         <div className="flex items-center gap-1 rounded border border-dark-600 bg-dark-900/60 p-0.5">
-          {(["chat", "split", "terminal"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              onClick={() => changeView(option)}
-              className={`rounded px-1.5 py-0.5 text-[10px] font-medium capitalize transition-colors ${
-                view === option
-                  ? "bg-dark-600 text-accent-blue"
-                  : "text-gray-500 hover:text-gray-300"
-              }`}
-            >
-              {option}
-            </button>
-          ))}
+          {(["chat", "split", "terminal"] as const).map((option) => {
+            const blocked =
+              option !== "chat" && terminalPolicy !== null && !terminalPolicy.allowed;
+            return (
+              <button
+                key={option}
+                type="button"
+                onClick={() => changeView(option)}
+                title={blocked ? terminalPolicy?.reason || "Terminal access restricted" : undefined}
+                className={`rounded px-1.5 py-0.5 text-[12px] font-medium capitalize transition-colors ${
+                  view === option
+                    ? "bg-dark-600 text-accent-blue"
+                    : blocked
+                      ? "text-gray-600 hover:text-gray-400"
+                      : "text-gray-500 hover:text-gray-300"
+                }`}
+              >
+                {option}
+              </button>
+            );
+          })}
         </div>
-        <span className="text-gray-600 text-[10px]">Ctrl+E</span>
-        {mode === "terminal" && (
+        <span className="text-gray-600 text-[12px]">Ctrl+E</span>
+        {(mode === "terminal" || view === "split") && (
           <>
             <span className="text-gray-700">|</span>
-            <span
-              className={`font-medium ${terminalConnected ? "text-accent-green" : "text-amber-400"}`}
-            >
-              {terminalConnected ? "Shell Connected" : "Shell Connecting"}
-            </span>
+            {(() => {
+              const blockedReason =
+                terminalError ||
+                (terminalPolicy && !terminalPolicy.allowed
+                  ? terminalPolicy.reason || "Terminal access restricted"
+                  : null);
+              if (terminalConnected) {
+                return <span className="font-medium text-accent-green">Shell Connected</span>;
+              }
+              if (blockedReason) {
+                return (
+                  <span className="font-medium text-red-400" title={blockedReason}>
+                    Shell Blocked
+                  </span>
+                );
+              }
+              if (!agentConnected) {
+                return <span className="font-medium text-amber-400">Disconnected</span>;
+              }
+              return <span className="font-medium text-amber-400">Shell Connecting</span>;
+            })()}
+            {terminalPolicy && (
+              <span
+                title={
+                  terminalPolicy.allowed
+                    ? `Source: ${terminalPolicy.source || "policy"}`
+                    : terminalPolicy.reason || "Terminal access restricted"
+                }
+                className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${
+                  !terminalPolicy.allowed
+                    ? "border-red-500/40 bg-red-500/10 text-red-300"
+                    : terminalPolicy.workspace_mode === "rw"
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                      : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                }`}
+              >
+                {!terminalPolicy.allowed
+                  ? "Blocked"
+                  : `${terminalPolicy.sandboxed === false ? "Local" : "Sandbox"} · ${terminalPolicy.workspace_mode.toUpperCase()} · ${
+                      terminalPolicy.network_mode === "none"
+                        ? "Offline"
+                        : terminalPolicy.network_mode === "packages"
+                          ? "Packages"
+                          : "Proxy"
+                    }`}
+              </span>
+            )}
           </>
         )}
         {isStreaming && mode !== "terminal" && (
@@ -332,7 +410,7 @@ export default function ChatPage() {
           <>
             <span className="hidden lg:inline text-gray-700">|</span>
             <span
-              className="hidden lg:inline-flex items-center gap-2 font-mono text-[10px] text-gray-400"
+              className="hidden lg:inline-flex items-center gap-2 font-mono text-[12px] text-gray-400"
               title="Last turn generation telemetry"
             >
               {lastTurnStats.tokens_per_second ? (

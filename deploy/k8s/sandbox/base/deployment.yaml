@@ -1,0 +1,162 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lagent-sandbox
+  labels:
+    app: lagent-sandbox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lagent-sandbox
+  template:
+    metadata:
+      labels:
+        app: lagent-sandbox
+    spec:
+      serviceAccountName: lagent-sandbox
+      automountServiceAccountToken: false
+      shareProcessNamespace: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox-ro
+          image: lagent-sandbox:latest
+          command:
+            - python3
+            - -m
+            - uvicorn
+            - app:app
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8098"
+          ports:
+            - name: http-ro
+              containerPort: 8098
+              protocol: TCP
+          env:
+            - name: SANDBOX_WORKSPACE_DIR
+              value: /workspace
+            - name: SANDBOX_WORKSPACE_MODE
+              value: ro
+            - name: SANDBOX_AUTH_REQUIRED
+              value: "true"
+            - name: SANDBOX_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: lagent-sandbox-auth
+                  key: token
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+              readOnly: true
+            - name: tmp-ro
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8098
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8098
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+
+        - name: sandbox-rw
+          image: lagent-sandbox:latest
+          command:
+            - python3
+            - -m
+            - uvicorn
+            - app:app
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8099"
+          ports:
+            - name: http-rw
+              containerPort: 8099
+              protocol: TCP
+          env:
+            - name: SANDBOX_WORKSPACE_DIR
+              value: /workspace
+            - name: SANDBOX_WORKSPACE_MODE
+              value: rw
+            - name: SANDBOX_AUTH_REQUIRED
+              value: "true"
+            - name: SANDBOX_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: lagent-sandbox-auth
+                  key: token
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+              readOnly: false
+            - name: tmp-rw
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8099
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8099
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+
+      volumes:
+        - name: workspace
+          emptyDir: {}
+        - name: tmp-ro
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+        - name: tmp-rw
+          emptyDir:
+            medium: Memory
+            sizeLimit: 512Mi

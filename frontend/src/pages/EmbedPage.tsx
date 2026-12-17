@@ -82,7 +82,7 @@ export default function EmbedPage() {
         </span>
         <div className="min-w-0">
           <h1 className="text-sm font-semibold text-gray-100">Ask Strata</h1>
-          <div className="truncate text-[11px] text-gray-500">{context.label}</div>
+          <div className="truncate text-[12px] text-gray-500">{context.label}</div>
         </div>
         <a
           href="/chat"

@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lagent-sandbox
+spec:
+  template:
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: monofs-mounter
+          image: lagent-monofs-mounter:latest
+          env:
+            - name: MONOFS_MOUNTER_MODE
+              value: headless
+            - name: MONOFS_ROUTER
+              value: monofs-router.monofs.svc.cluster.local:8080
+            - name: MONOFS_MOUNT
+              value: /workspace
+            - name: MONOFS_OVERLAY
+              value: /data/monofs-overlay
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: monofs-overlay
+              mountPath: /data/monofs-overlay
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: monofs-overlay
+          emptyDir: {}

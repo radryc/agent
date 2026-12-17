@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from app.auth.oidc import OIDCError, oidc
 from app.auth.sso_cookie import sign_session_marker
 from app.config import get_runtime
+from app.terminal.policy import clear_policy_cache
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -90,6 +91,7 @@ async def auth_device_poll(payload: DevicePollPayload):
 @router.post("/logout")
 async def auth_logout():
     oidc.logout()
+    clear_policy_cache()
     response = JSONResponse({"status": "ok"})
     response.delete_cookie("lagent_sso")
     return response

@@ -143,16 +143,16 @@ function EvidenceCard({
       }`}
     >
       <summary className="flex cursor-pointer list-none items-center gap-2 text-xs text-gray-300">
-        <span className="rounded bg-dark-600 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-gray-400">
+        <span className="rounded bg-dark-600 px-1.5 py-0.5 font-mono text-[12px] uppercase tracking-wide text-gray-400">
           {evidence.kind}
         </span>
-        <span className="font-mono text-[10px] text-violet-300">{evidence.id}</span>
+        <span className="font-mono text-[12px] text-violet-300">{evidence.id}</span>
         <span className="min-w-0 flex-1 truncate">{evidence.query}</span>
         <span className="text-gray-600">{evidence.source}</span>
       </summary>
       <div className="mt-2 space-y-1 border-t border-dark-600 pt-2 text-xs">
         <p className="whitespace-pre-wrap text-gray-300">{evidence.result_summary}</p>
-        <p className="font-mono text-[10px] text-gray-600">
+        <p className="font-mono text-[12px] text-gray-600">
           {evidence.from_ts ? formatDateTime(evidence.from_ts) : "—"} →{" "}
           {evidence.to_ts ? formatDateTime(evidence.to_ts) : "—"} · hash{" "}
           {evidence.result_hash.slice(0, 12)}
@@ -179,12 +179,12 @@ function ImprovementCard({
           <div className="flex flex-wrap items-center gap-1.5">
             <Wrench size={13} className="text-violet-400" />
             <p className="text-sm font-medium text-gray-200">{improvement.title}</p>
-            <span className="rounded bg-dark-600 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-gray-400">
+            <span className="rounded bg-dark-600 px-1.5 py-0.5 font-mono text-[12px] uppercase tracking-wide text-gray-400">
               {improvement.category}
             </span>
           </div>
           {improvement.target && (
-            <p className="mt-1 font-mono text-[10px] text-gray-500">{improvement.target}</p>
+            <p className="mt-1 font-mono text-[12px] text-gray-500">{improvement.target}</p>
           )}
         </div>
         <span className="s-badge">{Math.round((improvement.confidence || 0) * 100)}%</span>
@@ -193,7 +193,7 @@ function ImprovementCard({
         <p className="mt-2 text-xs leading-relaxed text-gray-400">{improvement.rationale}</p>
       )}
       <div className="mt-2 rounded border border-dark-600 bg-dark-900/60 px-2.5 py-2">
-        <p className="text-[10px] uppercase tracking-wide text-gray-600">Proposed change</p>
+        <p className="text-[12px] uppercase tracking-wide text-gray-600">Proposed change</p>
         <p className="mt-1 whitespace-pre-wrap text-xs text-gray-300">{improvement.proposed_change}</p>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -211,7 +211,7 @@ function ImprovementCard({
             Open Steve session
           </a>
         )}
-        <span className="text-[10px] text-gray-600">
+        <span className="text-[12px] text-gray-600">
           Proposal-only; nothing is committed or pushed.
         </span>
       </div>
@@ -340,7 +340,7 @@ function IncidentDetail({
                 className="flex flex-wrap items-start gap-2 rounded-lg border border-dark-600 bg-dark-800/60 px-3 py-2 text-xs"
               >
                 <span
-                  className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide ${
+                  className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[12px] font-semibold uppercase tracking-wide ${
                     STAGE_STYLES[step.stage] || "border-dark-500 text-gray-400"
                   }`}
                 >
@@ -348,7 +348,7 @@ function IncidentDetail({
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-gray-200">{step.summary}</p>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-gray-500">
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-gray-500">
                     {step.service && (
                       <span className="font-mono text-gray-400">
                         {step.partition ? `${step.partition}/` : ""}
@@ -361,7 +361,7 @@ function IncidentDetail({
                         key={eid}
                         type="button"
                         onClick={() => jumpToEvidence(eid)}
-                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 hover:bg-dark-600"
+                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[12px] text-violet-300 hover:bg-dark-600"
                       >
                         {eid}
                       </button>
@@ -392,14 +392,14 @@ function IncidentDetail({
                   {ch.revision ? ` @ ${ch.revision.slice(0, 12)}` : ""}
                 </span>
                 {typeof ch.minutes_before_onset === "number" && (
-                  <span className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                  <span className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[12px] text-amber-300">
                     {ch.minutes_before_onset >= 0
                       ? `${ch.minutes_before_onset}m before onset`
                       : `${Math.abs(ch.minutes_before_onset)}m after onset`}
                   </span>
                 )}
                 {ch.rollback && (
-                  <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300">
+                  <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[12px] text-rose-300">
                     rollback
                   </span>
                 )}
@@ -452,7 +452,7 @@ function IncidentDetail({
 
             {incident.rationale && (
               <div className="rounded-lg border border-dark-600 bg-dark-800/50 px-3 py-2 text-xs">
-                <p className="text-[10px] uppercase tracking-wide text-gray-500">Why</p>
+                <p className="text-[12px] uppercase tracking-wide text-gray-500">Why</p>
                 <p className="mt-1 leading-relaxed text-gray-300">{incident.rationale}</p>
                 {!!incident.evidence_ids?.length && (
                   <div className="mt-1.5 flex flex-wrap gap-1">
@@ -461,7 +461,7 @@ function IncidentDetail({
                         key={eid}
                         type="button"
                         onClick={() => jumpToEvidence(eid)}
-                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 hover:bg-dark-600"
+                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[12px] text-violet-300 hover:bg-dark-600"
                       >
                         {eid}
                       </button>
@@ -475,7 +475,7 @@ function IncidentDetail({
               <div className="flex items-start gap-2 rounded-lg border border-dark-600 bg-dark-800/40 px-3 py-2 text-xs text-gray-300">
                 <FlaskConical size={13} className="mt-0.5 shrink-0 text-gray-500" />
                 <div>
-                  <span className="text-[10px] uppercase tracking-wide text-gray-500">
+                  <span className="text-[12px] uppercase tracking-wide text-gray-500">
                     What would prove this wrong:{" "}
                   </span>
                   <span>{incident.falsification}</span>
@@ -488,7 +488,7 @@ function IncidentDetail({
                 {burningSlos.map((slo) => (
                   <span
                     key={slo.slo_id || slo.name}
-                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[10px] text-rose-300"
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[12px] text-rose-300"
                   >
                     <Zap size={10} />
                     SLO {slo.name || slo.slo_id}: {slo.status?.replace("_", " ")}
@@ -506,7 +506,7 @@ function IncidentDetail({
                   <span
                     key={gs.signal}
                     title={gs.covered ? gs.evidence?.[0] : gs.gap}
-                    className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] capitalize ${
+                    className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[12px] capitalize ${
                       gs.covered
                         ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
                         : "border-amber-500/30 bg-amber-500/10 text-amber-300"
@@ -526,7 +526,7 @@ function IncidentDetail({
                   {incident.escalation_reason || "Needs human review."}
                 </p>
                 {incident.escalation_target && (
-                  <p className="mt-1 font-mono text-[10px] text-amber-300/70">
+                  <p className="mt-1 font-mono text-[12px] text-amber-300/70">
                     target: {incident.escalation_target}
                   </p>
                 )}
@@ -534,7 +534,7 @@ function IncidentDetail({
             )}
 
             <div className="rounded-lg border border-dark-600 bg-dark-800/60 px-3 py-2">
-              <p className="text-[10px] uppercase tracking-wide text-gray-500">
+              <p className="text-[12px] uppercase tracking-wide text-gray-500">
                 Recommendation only
               </p>
               <p className="text-sm text-gray-200">
@@ -640,7 +640,7 @@ function IncidentDetail({
                           {(finding.signals || []).map((sig) => (
                             <span
                               key={sig.signal}
-                              className="rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-300"
+                              className="rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[12px] text-violet-300"
                             >
                               {SIGNAL_LABELS[sig.signal] || sig.signal}
                             </span>
@@ -691,7 +691,7 @@ function IncidentDetail({
         <div className="s-card">
           <div className="s-card__header">
             <h3 className="s-card__title">Timeline</h3>
-            <div className="flex items-center gap-1 rounded border border-dark-600 bg-dark-900/60 p-0.5 text-[10px]">
+            <div className="flex items-center gap-1 rounded border border-dark-600 bg-dark-900/60 p-0.5 text-[12px]">
               <button
                 type="button"
                 onClick={() => setTimelineTab("telemetry")}
@@ -723,16 +723,16 @@ function IncidentDetail({
                     key={`${item.ts}-${idx}`}
                     className="flex items-start gap-2 rounded border border-dark-600 bg-dark-800/50 px-2.5 py-2 text-xs"
                   >
-                    <span className="shrink-0 font-mono text-[10px] text-gray-500">
+                    <span className="shrink-0 font-mono text-[12px] text-gray-500">
                       {formatTime(item.ts)}
                     </span>
-                    <span className="shrink-0 rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[9px] uppercase text-gray-300">
+                    <span className="shrink-0 rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[12px] uppercase text-gray-300">
                       {item.kind.replace("_", " ")}
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="font-medium text-gray-200">{item.title}</p>
                       {item.detail && (
-                        <p className="truncate text-[11px] text-gray-400" title={item.detail}>
+                        <p className="truncate text-[12px] text-gray-400" title={item.detail}>
                           {item.detail}
                         </p>
                       )}
@@ -741,7 +741,7 @@ function IncidentDetail({
                       <button
                         type="button"
                         onClick={() => jumpToEvidence(item.evidence_id!)}
-                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[10px] text-violet-300"
+                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[12px] text-violet-300"
                       >
                         {item.evidence_id}
                       </button>
@@ -760,9 +760,9 @@ function IncidentDetail({
                     <div className="min-w-0 pb-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-medium text-gray-200">{event.summary}</span>
-                        <span className="text-[10px] text-gray-600">{formatTime(event.ts)}</span>
+                        <span className="text-[12px] text-gray-600">{formatTime(event.ts)}</span>
                       </div>
-                      <p className="text-[10px] uppercase tracking-wide text-gray-600">
+                      <p className="text-[12px] uppercase tracking-wide text-gray-600">
                         {event.type} · {event.actor} · seq {event.seq}
                       </p>
                     </div>
@@ -782,7 +782,7 @@ function IncidentDetail({
                   key={kind}
                   type="button"
                   onClick={() => setEvidenceFilter(kind)}
-                  className={`rounded px-1.5 py-0.5 text-[10px] uppercase ${
+                  className={`rounded px-1.5 py-0.5 text-[12px] uppercase ${
                     evidenceFilter === kind
                       ? "bg-dark-600 text-gray-100"
                       : "text-gray-500 hover:text-gray-300"
@@ -1023,7 +1023,7 @@ export default function NightwatchPage() {
                   <div className="s-card__body flex items-center gap-3 py-3">
                     <Icon size={16} className="text-gray-500" />
                     <div>
-                      <p className="text-[10px] uppercase tracking-wide text-gray-500">{label}</p>
+                      <p className="text-[12px] uppercase tracking-wide text-gray-500">{label}</p>
                       <p className="text-lg font-semibold text-gray-100">{value}</p>
                     </div>
                   </div>
@@ -1059,7 +1059,7 @@ export default function NightwatchPage() {
 
             <div className="flex flex-wrap items-center gap-2">
               <select
-                className="s-select"
+                className="s-select s-select--inline"
                 value={statusFilter}
                 onChange={(event) => setStatusFilter(event.target.value)}
                 aria-label="Filter by status"
@@ -1071,7 +1071,7 @@ export default function NightwatchPage() {
                 <option value="failed">Failed</option>
               </select>
               <select
-                className="s-select"
+                className="s-select s-select--inline"
                 value={partitionFilter}
                 onChange={(event) => setPartitionFilter(event.target.value)}
                 aria-label="Filter by partition"
@@ -1136,7 +1136,7 @@ export default function NightwatchPage() {
                           {formatTime(incident.updated_at)}
                         </span>
                         {incident.root_cause_service && (
-                          <span className="mt-0.5 block truncate font-mono text-[10px] text-violet-300">
+                          <span className="mt-0.5 block truncate font-mono text-[12px] text-violet-300">
                             → {incident.root_cause_partition ? `${incident.root_cause_partition}/` : ""}
                             {incident.root_cause_service}
                           </span>

@@ -107,12 +107,12 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
 
         <button
           onClick={skipForNow}
-          className="mt-3 w-full text-center text-[11px] text-gray-600 transition-colors hover:text-gray-400"
+          className="mt-3 w-full text-center text-[12px] text-gray-600 transition-colors hover:text-gray-400"
         >
           Continue with the machine identity (limited telemetry visibility)
         </button>
 
-        <p className="mt-5 text-center text-[10px] text-gray-700">
+        <p className="mt-5 text-center text-[12px] text-gray-700">
           Same identity provider as Guardian, MonoFS, and Doctor.
         </p>
       </div>

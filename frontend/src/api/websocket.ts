@@ -18,6 +18,8 @@ export class ChatWebSocket {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private sendQueue: WSOutgoing[] = [];
   private shouldReconnect = true;
+  private reconnectDelayMs = 2000;
+  private static readonly MAX_RECONNECT_DELAY_MS = 15000;
 
   constructor(handler: MessageHandler, events: SocketEvents = {}) {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -38,6 +40,7 @@ export class ChatWebSocket {
     this.ws = new WebSocket(this.url);
 
     this.ws.onopen = () => {
+      this.reconnectDelayMs = 2000;
       this.startHeartbeat();
       this.flushQueue();
       this.events.onOpen?.();
@@ -56,7 +59,15 @@ export class ChatWebSocket {
       this.stopHeartbeat();
       this.events.onClose?.();
       if (this.shouldReconnect) {
-        this.reconnectTimer = setTimeout(() => this.connect(), 2000);
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+        }
+        const delay = this.reconnectDelayMs;
+        this.reconnectDelayMs = Math.min(
+          delay * 2,
+          ChatWebSocket.MAX_RECONNECT_DELAY_MS
+        );
+        this.reconnectTimer = setTimeout(() => this.connect(), delay);
       }
     };
 

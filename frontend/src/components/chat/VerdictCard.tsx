@@ -82,7 +82,7 @@ function Section({
 }) {
   return (
     <section className="border-t border-dark-600/70 px-4 py-3">
-      <h4 className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-gray-500">
+      <h4 className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.14em] text-gray-500">
         {title}
       </h4>
       {children}
@@ -125,26 +125,26 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
       <div className="px-4 py-3">
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] ${actionStyle}`}
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] font-semibold uppercase tracking-[0.1em] ${actionStyle}`}
           >
             <CircleAlert size={11} />
             {action.replace("_", " ")}
           </span>
           {verdict.escalate && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-red-300">
+            <span className="inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-red-300">
               <ShieldAlert size={11} />
               escalate
             </span>
           )}
           {verdict.cross_partition && (
-            <span className="rounded-full border border-orange-500/40 bg-orange-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-orange-300">
+            <span className="rounded-full border border-orange-500/40 bg-orange-500/10 px-2 py-0.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-orange-300">
               cross-partition
             </span>
           )}
           {burningSlos.map((slo) => (
             <span
               key={slo.slo_id || slo.name}
-              className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-300"
+              className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[12px] font-semibold text-rose-300"
             >
               <Zap size={10} />
               {slo.name || slo.slo_id}: {slo.status?.replace("_", " ")}
@@ -161,7 +161,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
 
       <div className="grid gap-0 border-t border-dark-600/70 sm:grid-cols-2">
         <div className="px-4 py-3">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-gray-500">
+          <div className="text-[12px] font-semibold uppercase tracking-[0.14em] text-gray-500">
             Root cause
           </div>
           <div className="mt-1 break-words font-mono text-xs text-gray-200">
@@ -176,7 +176,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
         </div>
         <div className="px-4 py-3 sm:border-l sm:border-dark-600/70">
           <div className="mb-1 flex items-center justify-between">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-gray-500">
+            <span className="text-[12px] font-semibold uppercase tracking-[0.14em] text-gray-500">
               Confidence
             </span>
             <span className="text-xs font-semibold text-gray-200">
@@ -201,7 +201,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                 className="flex flex-wrap items-start gap-2 rounded-lg border border-dark-600/80 bg-dark-800/50 px-2.5 py-2 text-xs"
               >
                 <span
-                  className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider ${
+                  className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[12px] font-semibold uppercase tracking-wider ${
                     STAGE_STYLES[step.stage] || "border-dark-500 text-gray-400"
                   }`}
                 >
@@ -209,7 +209,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-gray-200">{step.summary}</p>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-gray-500">
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-gray-500">
                     {step.service && (
                       <span className="font-mono text-gray-400">
                         {step.partition ? `${step.partition}/` : ""}
@@ -222,7 +222,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                         key={eid}
                         type="button"
                         onClick={() => jumpToEvidence(eid)}
-                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[9px] text-accent-cyan hover:bg-dark-600"
+                        className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[12px] text-accent-cyan hover:bg-dark-600"
                       >
                         {eid}
                       </button>
@@ -249,14 +249,14 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                   {ch.revision ? ` @ ${ch.revision.slice(0, 12)}` : ""}
                 </span>
                 {typeof ch.minutes_before_onset === "number" && (
-                  <span className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                  <span className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[12px] text-amber-300">
                     {ch.minutes_before_onset >= 0
                       ? `${ch.minutes_before_onset}m before onset`
                       : `${Math.abs(ch.minutes_before_onset)}m after onset`}
                   </span>
                 )}
                 {ch.rollback && (
-                  <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300">
+                  <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[12px] text-rose-300">
                     rollback
                   </span>
                 )}
@@ -321,7 +321,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                 href={resolveDeepLink(link.product, link.path, publicUrls)}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-md border border-dark-600 bg-dark-800 px-2 py-1 text-[11px] text-gray-300 hover:border-accent-cyan/50 hover:text-accent-cyan"
+                className="inline-flex items-center gap-1 rounded-md border border-dark-600 bg-dark-800 px-2 py-1 text-[12px] text-gray-300 hover:border-accent-cyan/50 hover:text-accent-cyan"
               >
                 <Link2 size={11} />
                 {link.label}
@@ -337,11 +337,11 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
           <button
             type="button"
             onClick={() => setDrawerOpen((v) => !v)}
-            className="flex w-full items-center gap-2 px-4 py-2 text-left text-[11px] font-medium text-gray-400 hover:bg-dark-800/60 hover:text-gray-200"
+            className="flex w-full items-center gap-2 px-4 py-2 text-left text-[12px] font-medium text-gray-400 hover:bg-dark-800/60 hover:text-gray-200"
           >
             {drawerOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
             <span>Investigation Inspector</span>
-            <span className="ml-auto font-mono text-[10px] text-gray-500">
+            <span className="ml-auto font-mono text-[12px] text-gray-500">
               {verdict.candidates?.length ?? 0} candidates ·{" "}
               {verdict.evidence?.length ?? 0} evidence ·{" "}
               {verdict.correlated_timeline?.length ?? 0} timeline
@@ -363,7 +363,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                     key={key}
                     type="button"
                     onClick={() => setActiveTab(key)}
-                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                    className={`rounded px-2 py-1 text-[12px] font-medium transition-colors ${
                       activeTab === key
                         ? "bg-dark-700 text-accent-cyan"
                         : "text-gray-500 hover:text-gray-300"
@@ -387,11 +387,11 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                           {candidate.service || "unnamed"}
                         </span>
                         {candidate.relation && (
-                          <span className="rounded bg-dark-700 px-1.5 py-0.5 text-[10px] text-gray-400">
+                          <span className="rounded bg-dark-700 px-1.5 py-0.5 text-[12px] text-gray-400">
                             {candidate.relation.replace("_", " ")}
                           </span>
                         )}
-                        <span className="ml-auto font-mono text-[11px] text-gray-400">
+                        <span className="ml-auto font-mono text-[12px] text-gray-400">
                           score {candidate.score?.toFixed(2) ?? "—"} · {pct(candidate.confidence)}
                         </span>
                       </div>
@@ -401,7 +401,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                             <span
                               key={sig.signal}
                               title={sig.summary}
-                              className="rounded border border-accent-cyan/30 bg-accent-cyan/10 px-1.5 py-0.5 text-[10px] text-accent-cyan"
+                              className="rounded border border-accent-cyan/30 bg-accent-cyan/10 px-1.5 py-0.5 text-[12px] text-accent-cyan"
                             >
                               {SIGNAL_LABELS[sig.signal] || sig.signal} +{sig.weight.toFixed(2)}
                             </span>
@@ -426,16 +426,16 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                       key={`${item.ts}-${idx}`}
                       className="flex items-start gap-2 rounded border border-dark-700 bg-dark-800/40 px-2.5 py-1.5 text-xs"
                     >
-                      <span className="shrink-0 font-mono text-[10px] text-gray-500">
+                      <span className="shrink-0 font-mono text-[12px] text-gray-500">
                         {shortTime(item.ts)}
                       </span>
-                      <span className="shrink-0 rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[9px] uppercase text-gray-300">
+                      <span className="shrink-0 rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[12px] uppercase text-gray-300">
                         {item.kind.replace("_", " ")}
                       </span>
                       <div className="min-w-0 flex-1">
                         <span className="font-medium text-gray-200">{item.title}</span>
                         {item.detail && (
-                          <p className="truncate text-[11px] text-gray-400" title={item.detail}>
+                          <p className="truncate text-[12px] text-gray-400" title={item.detail}>
                             {item.detail}
                           </p>
                         )}
@@ -444,7 +444,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                         <button
                           type="button"
                           onClick={() => jumpToEvidence(item.evidence_id!)}
-                          className="shrink-0 rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[9px] text-accent-cyan"
+                          className="shrink-0 rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[12px] text-accent-cyan"
                         >
                           {item.evidence_id}
                         </button>
@@ -473,14 +473,14 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                         }`}
                       >
                         <summary className="flex cursor-pointer list-none items-center gap-2">
-                          <span className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[9px] uppercase text-gray-400">
+                          <span className="rounded bg-dark-700 px-1.5 py-0.5 font-mono text-[12px] uppercase text-gray-400">
                             {ev.kind}
                           </span>
-                          <span className="font-mono text-[10px] text-accent-cyan">{eid}</span>
+                          <span className="font-mono text-[12px] text-accent-cyan">{eid}</span>
                           <span className="min-w-0 flex-1 truncate text-gray-300">{ev.query}</span>
-                          <span className="text-[10px] text-gray-500">{ev.source}</span>
+                          <span className="text-[12px] text-gray-500">{ev.source}</span>
                         </summary>
-                        <p className="mt-1.5 whitespace-pre-wrap border-t border-dark-700 pt-1.5 text-[11px] text-gray-300">
+                        <p className="mt-1.5 whitespace-pre-wrap border-t border-dark-700 pt-1.5 text-[12px] text-gray-300">
                           {ev.result_summary}
                         </p>
                       </details>
@@ -506,11 +506,11 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                           <CircleAlert size={12} className="text-amber-400" />
                         )}
                         <span className="font-semibold capitalize text-gray-200">{gs.signal}</span>
-                        <span className="ml-auto text-[10px] text-gray-500">
+                        <span className="ml-auto text-[12px] text-gray-500">
                           {gs.covered ? "covered" : "gap"}
                         </span>
                       </div>
-                      <p className="mt-1 truncate text-[11px] text-gray-400">
+                      <p className="mt-1 truncate text-[12px] text-gray-400">
                         {gs.covered
                           ? gs.evidence?.[0] || "Evidence collected"
                           : gs.gap || gs.recommended_query}
@@ -556,7 +556,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
                 type="button"
                 disabled={isStreaming}
                 onClick={() => sendFollowUp(act.prompt, act.persona)}
-                className="inline-flex items-center gap-1 rounded-lg border border-dark-500 bg-dark-800 px-2.5 py-1 text-[11px] text-gray-200 transition-colors hover:border-accent-cyan/60 hover:text-accent-cyan disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-lg border border-dark-500 bg-dark-800 px-2.5 py-1 text-[12px] text-gray-200 transition-colors hover:border-accent-cyan/60 hover:text-accent-cyan disabled:opacity-50"
               >
                 <Sparkles size={11} className="text-accent-purple" />
                 {act.label}

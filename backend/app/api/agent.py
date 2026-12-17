@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.agent.opencode import is_opencode_available, list_opencode_models, list_opencode_providers
 from app.agent.personas import default_persona_id, list_personas, resolve_engine
@@ -19,17 +19,25 @@ from app.llm.client import (
     profile_config,
 )
 from app.llm.presets import LLM_MODEL_PRESETS
-from app.config import get_runtime, runtime_bool
-from app.auth.api_auth import require_admin_auth, require_api_auth
+from app.config import get_runtime, runtime_bool, settings
+from app.auth.api_auth import require_admin_auth, require_api_auth, resolve_request_principal
+from app.terminal.policy import resolve_sandbox_endpoint, resolve_terminal_policy
 
 logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_api_auth)])
 
 
 @router.get("/api/agent/status")
-async def agent_status():
+async def agent_status(request: Request):
     """Return available personas, their engines, and workspace state."""
     opencode_ok = await is_opencode_available()
+    principal = await resolve_request_principal(request)
+    terminal_policy = await resolve_terminal_policy(principal)
+    sandbox_endpoint = resolve_sandbox_endpoint(
+        terminal_policy.workspace_mode if terminal_policy.allowed else "rw"
+    ) or resolve_sandbox_endpoint("ro")
+    sandbox_configured = bool(sandbox_endpoint)
+    sandboxed = sandbox_configured or bool(settings.agent_terminal_require_sandbox)
 
     personas = []
     for persona in list_personas():
@@ -53,6 +61,10 @@ async def agent_status():
         "default_persona": default_persona_id(),
         "personas": personas,
         "workspace": workspace_snapshot(),
+        "terminal": terminal_policy.to_status_dict(
+            sandbox_configured=sandbox_configured,
+            sandboxed=sandboxed,
+        ),
         "llm_mode": llm_mode(),
         "llm_profile": default_profile(),
         "auto_switch_enabled": runtime_bool("auto_switch_enabled", default=True),

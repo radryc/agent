@@ -93,7 +93,7 @@ export default function ShiftHandover() {
 
         {topIncident?.root_cause_service && (
           <div className="rounded-lg border border-dark-600 bg-dark-800/60 px-3 py-2 text-xs">
-            <p className="text-[10px] uppercase tracking-wide text-gray-500">Top finding</p>
+            <p className="text-[12px] uppercase tracking-wide text-gray-500">Top finding</p>
             <p className="mt-0.5 font-mono text-gray-200">
               {topIncident.root_cause_partition ? `${topIncident.root_cause_partition}/` : ""}
               {topIncident.root_cause_service}

@@ -231,11 +231,11 @@ export default function MessageBubble({
   if (isUser) {
     return (
       <div className="flex animate-fade-in flex-row-reverse items-start gap-3">
-        <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full border border-blue-400/40 bg-blue-500/20 text-[11px] font-semibold text-blue-200 sm:flex">
+        <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full border border-blue-400/40 bg-blue-500/20 text-[12px] font-semibold text-blue-200 sm:flex">
           You
         </div>
         <div className="group relative max-w-[85%] rounded-2xl rounded-tr-sm border border-blue-400/40 bg-blue-600/25 px-4 py-3 text-gray-50 shadow-[0_8px_30px_rgba(37,99,235,0.12)] sm:max-w-[75%]">
-          <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-blue-300">
+          <div className="mb-1 text-[12px] font-semibold uppercase tracking-[0.14em] text-blue-300">
             You
           </div>
           <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
@@ -271,17 +271,17 @@ export default function MessageBubble({
             {PERSONA_NAMES[activePersona]}
           </span>
           <span
-            className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.12em] ${PERSONA_BADGES[activePersona]}`}
+            className={`rounded-full border px-1.5 py-0.5 text-[12px] font-semibold uppercase tracking-[0.12em] ${PERSONA_BADGES[activePersona]}`}
           >
             Agent
           </span>
           {!isStreaming && message.metadata?.steve?.harness_version && (
-            <span className="rounded bg-purple-500/10 px-1.5 py-0.5 font-mono text-[9px] text-purple-300/90">
+            <span className="rounded bg-purple-500/10 px-1.5 py-0.5 font-mono text-[12px] text-purple-300/90">
               {message.metadata.steve.harness_version}
             </span>
           )}
           {isStreaming && (
-            <span className="ml-auto flex items-center gap-2 font-mono text-[10px] text-accent-cyan">
+            <span className="ml-auto flex items-center gap-2 font-mono text-[12px] text-accent-cyan">
               {streamTokenCount > 0 && (
                 <span className="text-gray-400">
                   ~{streamTokenCount} tok{liveTps ? ` · ${liveTps} tok/s` : ""}
@@ -305,7 +305,7 @@ export default function MessageBubble({
               {narrativeMarkdown &&
                 narrativeMarkdown.trim() !== (structuredVerdict.summary || "").trim() && (
                 <details className="rounded-lg border border-dark-600/70 bg-dark-900/40 px-3 py-2">
-                  <summary className="cursor-pointer text-[11px] font-medium text-gray-400 hover:text-gray-200">
+                  <summary className="cursor-pointer text-[12px] font-medium text-gray-400 hover:text-gray-200">
                     Detailed SRE notes
                   </summary>
                   <div className="md-content mt-2 text-sm leading-relaxed text-gray-200">
@@ -321,11 +321,11 @@ export default function MessageBubble({
               {steveProposalMarkdown && (
                 <div className="rounded-xl border border-purple-500/35 bg-purple-950/20 px-4 py-3">
                   <div className="mb-2 flex items-center gap-2">
-                    <span className="rounded-full border border-purple-500/40 bg-purple-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-purple-300">
+                    <span className="rounded-full border border-purple-500/40 bg-purple-500/15 px-2 py-0.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-purple-300">
                       Software Steve Proposal
                     </span>
                     {message.metadata?.steve?.harness_version && (
-                      <span className="font-mono text-[10px] text-gray-500">
+                      <span className="font-mono text-[12px] text-gray-500">
                         harness: {message.metadata.steve.harness_version}
                       </span>
                     )}
@@ -372,7 +372,7 @@ export default function MessageBubble({
 
         {!isStreaming && (stats || message.created_at) && (
           <div
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-dark-600/60 bg-dark-900/35 px-4 py-1.5 font-mono text-[10px] text-gray-500"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-dark-600/60 bg-dark-900/35 px-4 py-1.5 font-mono text-[12px] text-gray-500"
             title={stats ? buildStatsTooltip(stats) : undefined}
           >
             {stats && (

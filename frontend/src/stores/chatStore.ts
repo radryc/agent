@@ -12,9 +12,27 @@ import type {
   Verdict,
   TurnStats,
   SteveProposal,
+  TerminalPolicyStatus,
 } from "../types";
 import { ChatWebSocket } from "../api/websocket";
 import { api } from "../api/client";
+
+function mergeTerminalPolicy(
+  prev: TerminalPolicyStatus | null,
+  msg: WSIncoming
+): TerminalPolicyStatus | null {
+  if (!msg.workspace_mode && !msg.network_mode && msg.sandboxed === undefined) {
+    return prev;
+  }
+  return {
+    ...(prev ?? { enabled: true, allowed: true, workspace_mode: "ro", network_mode: "none" }),
+    enabled: true,
+    allowed: true,
+    workspace_mode: msg.workspace_mode ?? prev?.workspace_mode ?? "ro",
+    network_mode: msg.network_mode ?? prev?.network_mode ?? "none",
+    sandboxed: msg.sandboxed ?? prev?.sandboxed,
+  };
+}
 
 interface ChatState {
   sessions: Session[];
@@ -44,7 +62,9 @@ interface ChatState {
   cwd: string;
   execOutput: string;
   terminalConnected: boolean;
+  terminalError: string | null;
   terminalHistory: string[];
+  terminalPolicy: TerminalPolicyStatus | null;
   activeCrewSteps: CrewStepEvent[];
   pendingApprovals: ApprovalRequestEvent[];
 
@@ -94,7 +114,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   cwd: "~",
   execOutput: "",
   terminalConnected: false,
+  terminalError: null,
   terminalHistory: [],
+  terminalPolicy: null,
   activeCrewSteps: [],
   pendingApprovals: [],
 
@@ -107,14 +129,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
           set({ activeSessionId: msg.session_id });
         }
         get().loadSessions();
-    api
-      .agentStatus()
-      .then((res) => {
-        if (res.public_urls) {
-          set({ publicUrls: res.public_urls });
-        }
-      })
-      .catch(() => {});
+        api
+          .agentStatus()
+          .then((res) => {
+            set((s) => ({
+              publicUrls: res.public_urls ?? s.publicUrls,
+              terminalPolicy: res.terminal ?? s.terminalPolicy,
+            }));
+          })
+          .catch(() => {});
       }
 
       if (msg.type === "open_url" && msg.url) {
@@ -286,7 +309,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
 
       if (msg.type === "terminal_ready") {
-        set({ terminalConnected: true });
+        set((s) => ({
+          terminalConnected: true,
+          terminalError: null,
+          terminalPolicy: mergeTerminalPolicy(s.terminalPolicy, msg),
+        }));
       }
 
       if (msg.type === "terminal_output" && msg.data) {
@@ -302,17 +329,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
 
       if (msg.type === "terminal_sync") {
-        set({
+        set((s) => ({
           terminalHistory: msg.history || [],
-          cwd: msg.cwd || get().cwd,
+          cwd: msg.cwd || s.cwd,
           terminalConnected: true,
-        });
+          terminalError: null,
+          terminalPolicy: mergeTerminalPolicy(s.terminalPolicy, msg),
+        }));
       }
 
       if (msg.type === "terminal_error") {
         const detail = msg.data || "Terminal is unavailable.";
         set((s) => ({
           terminalConnected: false,
+          terminalError: detail,
           isStreaming: false,
           streamError: detail,
           execOutput: s.execOutput + `\r\n\x1b[31m${detail}\x1b[0m\r\n`,
@@ -374,9 +404,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     api
       .agentStatus()
       .then((res) => {
-        if (res.public_urls) {
-          set({ publicUrls: res.public_urls });
-        }
+        set((s) => ({
+          publicUrls: res.public_urls ?? s.publicUrls,
+          terminalPolicy: res.terminal ?? s.terminalPolicy,
+        }));
       })
       .catch(() => {});
   },
@@ -520,13 +551,22 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   startTerminal: () => {
     const state = get();
-    const sent =
-      state.ws?.send({
-        type: "terminal_start",
-        session_id: state.activeSessionId || undefined,
-      }) ?? false;
+    if (!state.ws?.connected) {
+      return false;
+    }
+    if (state.terminalPolicy && !state.terminalPolicy.allowed) {
+      set({
+        terminalConnected: false,
+        terminalError: state.terminalPolicy.reason || "Terminal access restricted",
+      });
+      return false;
+    }
+    const sent = state.ws.send({
+      type: "terminal_start",
+      session_id: state.activeSessionId || undefined,
+    });
     if (sent) {
-      set({ terminalConnected: true, execOutput: "" });
+      set({ execOutput: "", terminalError: null });
     }
     return sent;
   },
@@ -534,6 +574,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   sendTerminalInput: (data: string) => {
     const state = get();
     if (!state.terminalConnected) {
+      if (state.terminalError || (state.terminalPolicy && !state.terminalPolicy.allowed)) {
+        return false;
+      }
       const started = get().startTerminal();
       if (!started) return false;
     }

@@ -384,14 +384,14 @@ export default function SkillsPage() {
                     <span className="text-sm font-medium text-gray-100 truncate">{s.name}</span>
                     <div className="flex items-center gap-1">
                       {s.readonly && <Lock size={11} className="text-gray-500" />}
-                      <span className="rounded bg-dark-700 px-1.5 py-0.5 text-[10px] text-gray-300">
+                      <span className="rounded bg-dark-700 px-1.5 py-0.5 text-[12px] text-gray-300">
                         {s.mode}
                       </span>
                     </div>
                   </div>
                   <p className="text-xs text-gray-500 line-clamp-2 mt-1">{s.description}</p>
                   {(s.llm_profile || s.model) && (
-                    <p className="text-[10px] text-emerald-400 mt-1">
+                    <p className="text-[12px] text-emerald-400 mt-1">
                       LLM: {s.llm_profile || "default"}
                       {s.model ? ` / ${s.model}` : ""}
                     </p>
@@ -476,7 +476,7 @@ export default function SkillsPage() {
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] text-gray-400 mb-1">Name slug</label>
+                    <label className="block text-[12px] text-gray-400 mb-1">Name slug</label>
                     <input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
@@ -484,7 +484,7 @@ export default function SkillsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-gray-400 mb-1">Mode</label>
+                    <label className="block text-[12px] text-gray-400 mb-1">Mode</label>
                     <select
                       value={mode}
                       onChange={(e) => setMode(e.target.value as SkillMode)}
@@ -496,7 +496,7 @@ export default function SkillsPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] text-gray-400 mb-1">LLM Profile</label>
+                    <label className="block text-[12px] text-gray-400 mb-1">LLM Profile</label>
                     <select
                       value={llmProfile}
                       onChange={(e) => setLlmProfile(e.target.value)}
@@ -514,7 +514,7 @@ export default function SkillsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] text-gray-400 mb-1">Description</label>
+                    <label className="block text-[12px] text-gray-400 mb-1">Description</label>
                     <input
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
@@ -522,7 +522,7 @@ export default function SkillsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-gray-400 mb-1">Model Override</label>
+                    <label className="block text-[12px] text-gray-400 mb-1">Model Override</label>
                     <input
                       value={model}
                       onChange={(e) => setModel(e.target.value)}
@@ -564,11 +564,11 @@ export default function SkillsPage() {
 
                 {/* Tool Picker */}
                 <div>
-                  <label className="block text-[11px] text-gray-400 mb-1">Allowed Tools</label>
+                  <label className="block text-[12px] text-gray-400 mb-1">Allowed Tools</label>
                   <div className="max-h-36 overflow-y-auto rounded-lg border border-dark-600 bg-dark-900 p-2 space-y-2">
                     {Object.entries(toolCatalog).map(([cat, list]) => (
                       <div key={cat}>
-                        <div className="text-[10px] uppercase text-gray-500 mb-1">{cat}</div>
+                        <div className="text-[12px] uppercase text-gray-500 mb-1">{cat}</div>
                         <div className="flex flex-wrap gap-1.5">
                           {list.map((t) => {
                             const active = selectedTools.includes(t.name);
@@ -578,7 +578,7 @@ export default function SkillsPage() {
                                 type="button"
                                 onClick={() => toggleTool(t.name)}
                                 title={t.description}
-                                className={`rounded px-2 py-0.5 text-[11px] border ${
+                                className={`rounded px-2 py-0.5 text-[12px] border ${
                                   active
                                     ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-200"
                                     : "border-dark-600 bg-dark-800 text-gray-400 hover:text-gray-200"
@@ -595,7 +595,7 @@ export default function SkillsPage() {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] text-gray-400 mb-1">Instructions (Markdown)</label>
+                  <label className="block text-[12px] text-gray-400 mb-1">Instructions (Markdown)</label>
                   <textarea
                     value={body}
                     onChange={(e) => setBody(e.target.value)}
@@ -626,7 +626,7 @@ export default function SkillsPage() {
                   </button>
                 </div>
                 {testResult && (
-                  <pre className="max-h-48 overflow-auto rounded-lg border border-dark-600 bg-dark-900 p-2.5 text-[11px] text-gray-200">
+                  <pre className="max-h-48 overflow-auto rounded-lg border border-dark-600 bg-dark-900 p-2.5 text-[12px] text-gray-200">
                     {testResult}
                   </pre>
                 )}

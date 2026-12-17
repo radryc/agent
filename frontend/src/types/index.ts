@@ -234,6 +234,21 @@ export interface ApprovalRequestEvent {
   diff?: string;
 }
 
+export interface TerminalPolicyStatus {
+  enabled: boolean;
+  allowed: boolean;
+  workspace_mode: "none" | "ro" | "rw";
+  network_mode: "none" | "packages" | "egress";
+  idle_timeout_seconds?: number;
+  max_sessions?: number;
+  subject?: string;
+  source?: string;
+  reason?: string;
+  sandbox_configured?: boolean;
+  sandboxed?: boolean;
+  require_sandbox?: boolean;
+}
+
 export interface WSIncoming {
   type:
     | "token"
@@ -268,6 +283,9 @@ export interface WSIncoming {
   cols?: number;
   rows?: number;
   history?: string[];
+  workspace_mode?: "none" | "ro" | "rw";
+  network_mode?: "none" | "packages" | "egress";
+  sandboxed?: boolean;
   // persona event fields
   name?: string;
   role?: string;

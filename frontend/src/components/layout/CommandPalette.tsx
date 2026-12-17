@@ -164,7 +164,7 @@ export default function CommandPalette() {
               {filtered.map((command, index) => (
                 <div key={`${command.group}-${command.label}`}>
                   {filtered[index - 1]?.group !== command.group && (
-                    <div className="px-2.5 pb-1 pt-2 text-[10px] font-bold uppercase tracking-[0.08em] text-gray-500">
+                    <div className="px-2.5 pb-1 pt-2 text-[12px] font-bold uppercase tracking-[0.08em] text-gray-500">
                       {command.group}
                     </div>
                   )}
@@ -189,7 +189,7 @@ export default function CommandPalette() {
                       <span className="truncate">{command.label}</span>
                     </span>
                     {command.hint && (
-                      <span className="shrink-0 font-mono text-[10px] text-gray-500">
+                      <span className="shrink-0 font-mono text-[12px] text-gray-500">
                         {command.hint}
                       </span>
                     )}

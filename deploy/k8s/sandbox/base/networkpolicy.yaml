@@ -1,0 +1,67 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lagent-sandbox-isolation
+  labels:
+    app: lagent-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app: lagent-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Only lagent-backend can connect to sandbox-ro (8098) and sandbox-rw (8099).
+    - from:
+        - podSelector:
+            matchLabels:
+              app: lagent-backend
+      ports:
+        - protocol: TCP
+          port: 8098
+        - protocol: TCP
+          port: 8099
+  egress:
+    # DNS resolution (kube-dns / CoreDNS)
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # MonoFS router (used by the mounter sidecar)
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              app: monofs-router
+    # Optional policy-enforcing HTTP/HTTPS egress proxy (no direct internet,
+    # no cloud IMDS 169.254.169.254, no Guardian/Doctor/LLM internal services).
+    - to:
+        - podSelector:
+            matchLabels:
+              app: lagent-egress-proxy
+      ports:
+        - protocol: TCP
+          port: 3128
+    # Public internet (HTTP/HTTPS) for the sandbox terminal. Private cluster,
+    # loopback, and link-local/cloud metadata ranges stay blocked.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443

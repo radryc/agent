@@ -28,11 +28,11 @@ export default function ApprovalCard() {
             {TOOL_LABELS[approval.tool] || approval.tool}
           </p>
           <p className="mt-1 text-xs text-gray-500">{approval.rationale}</p>
-          <pre className="mt-2 max-h-32 overflow-auto rounded border border-dark-500 bg-dark-900/70 p-2 font-mono text-[10px] text-gray-400">
+          <pre className="mt-2 max-h-32 overflow-auto rounded border border-dark-500 bg-dark-900/70 p-2 font-mono text-[12px] text-gray-400">
 {JSON.stringify(approval.args, null, 2)}
           </pre>
           {approval.diff && (
-            <pre className="mt-2 max-h-48 overflow-auto rounded border border-dark-500 bg-dark-900/70 p-2 font-mono text-[10px] text-gray-300">
+            <pre className="mt-2 max-h-48 overflow-auto rounded border border-dark-500 bg-dark-900/70 p-2 font-mono text-[12px] text-gray-300">
 {approval.diff}
             </pre>
           )}
@@ -53,7 +53,7 @@ export default function ApprovalCard() {
               <X size={13} />
               Reject
             </button>
-            <span className="ml-auto font-mono text-[10px] text-gray-500">
+            <span className="ml-auto font-mono text-[12px] text-gray-500">
               {approval.id}
             </span>
           </div>
